@@ -29,10 +29,21 @@ static uint8_t mixCodeToIndex(const char *code) {
 }
 
 static void parseClimate(JsonDocument &doc) {
-    g_state.climate_valid = true;
-    g_state.temp_c = doc["temp"] | g_state.temp_c;
-    g_state.humidity_pct = doc["rh"] | g_state.humidity_pct;
-    g_state.vpd_kpa = doc["vpd"] | g_state.vpd_kpa;
+    bool validFlag = !doc["valid"].is<int>() || (doc["valid"].as<int>() != 0);
+    bool hasT = doc["temp"].is<float>() || doc["temp"].is<double>() || doc["temp"].is<int>();
+    bool hasH = doc["rh"].is<float>() || doc["rh"].is<double>() || doc["rh"].is<int>();
+    float t = hasT ? doc["temp"].as<float>() : 0.0f;
+    float h = hasH ? doc["rh"].as<float>() : 0.0f;
+
+    // Ignore HA float(0) fallback frames (0.0°C & 0% RH when MarsPro is unavailable/booting)
+    if (validFlag && hasT && hasH && !(t == 0.0f && h == 0.0f)) {
+        g_state.climate_valid = true;
+        g_state.temp_c = t;
+        g_state.humidity_pct = h;
+        if (doc["vpd"].is<float>() || doc["vpd"].is<double>() || doc["vpd"].is<int>()) {
+            g_state.vpd_kpa = doc["vpd"].as<float>();
+        }
+    }
     if (doc["day"].is<int>()) {
         g_state.is_day = (doc["day"].as<int>() != 0);
     } else if (doc["day"].is<bool>()) {

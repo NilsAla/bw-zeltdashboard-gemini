@@ -437,6 +437,10 @@ script:
     alias: "Growzelt MQTT: Klima veröffentlichen"
     mode: restart
     sequence:
+      - condition: template
+        value_template: >
+          {{ is_number(states('sensor.mh_cb43_9c139e196a54_temperature')) and
+             is_number(states('sensor.mh_cb43_9c139e196a54_humidity')) }}
       - action: mqtt.publish
         data:
           topic: "growzelt/state/climate"
@@ -448,8 +452,9 @@ script:
             {% set circ = state_attr('fan.mh_cb43_9c139e196a54_oscillating_fan', 'percentage') | int(0)
                if is_state('fan.mh_cb43_9c139e196a54_oscillating_fan', 'on') else 0 %}
             {{ {
-              "temp": (states('sensor.mh_cb43_9c139e196a54_temperature') | float(0)) | round(1),
-              "rh": (states('sensor.mh_cb43_9c139e196a54_humidity') | float(0)) | round(1),
+              "valid": 1,
+              "temp": (states('sensor.mh_cb43_9c139e196a54_temperature') | float) | round(1),
+              "rh": (states('sensor.mh_cb43_9c139e196a54_humidity') | float) | round(1),
               "vpd": (states('sensor.mh_cb43_9c139e196a54_vpd') | float(0)) | round(2),
               "day": 1 if is_state('binary_sensor.mh_cb43_9c139e196a54_day_sensor', 'on') else 0,
               "exhaust": exhaust,
@@ -577,18 +582,18 @@ script:
     alias: "Growzelt MQTT: MarsPro Ziel- & Alarmwerte veröffentlichen"
     mode: restart
     sequence:
+      - condition: template
+        value_template: "{{ is_number(states('number.mh_cb43_9c139e196a54_target_temperature_day')) }}"
       - action: mqtt.publish
         data:
           topic: "growzelt/state/limits"
           retain: true
           qos: 0
           payload: >
-            {% set td_raw = states('number.mh_cb43_9c139e196a54_target_temperature_day') %}
-            {% set is_valid = td_raw not in ['unknown', 'unavailable', ''] %}
             {% set phase = state_attr('sensor.mh_cb43_9c139e196a54_target_temperature', 'phase') %}
             {% set is_day_tgt = (phase == 'day') if phase in ['day', 'night'] else is_state('binary_sensor.mh_cb43_9c139e196a54_day_sensor', 'on') %}
             {{ {
-              "valid": 1 if is_valid else 0,
+              "valid": 1,
               "day_target": 1 if is_day_tgt else 0,
               "t_day": states('number.mh_cb43_9c139e196a54_target_temperature_day') | float(26) | round(0) | int,
               "t_night": states('number.mh_cb43_9c139e196a54_target_temperature_night') | float(22) | round(0) | int,
