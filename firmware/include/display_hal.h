@@ -4,9 +4,11 @@
 
 namespace DisplayHal {
     bool begin();
-    void setTouchFlip(bool flip180);
+    void setRotation180(bool flip180);
+    void enableBacklightAfterBoot();
     void updateBacklight(bool isDayPhase);
     void forceBacklightPercent(uint8_t pct);
+    void resumeBacklightAuto();
     uint8_t getCurrentBacklightPercent();
     bool isDisplayAsleep();
 }

@@ -16,10 +16,15 @@ void setup() {
     Serial.println("===================================================");
     Serial.println("  Blütenwerk Münster e.V. — Growzelt-Touchpanel");
     Serial.printf("  Firmware v%s | Guition ESP32-S3-4848S040\n", FW_VERSION);
-    Serial.printf("  Flash: %u MB | PSRAM: %u KB\n",
+    Serial.printf("  Flash: %u MB | OPI PSRAM: %u KB | Heap: %u KB\n",
                   ESP.getFlashChipSize() / (1024 * 1024),
-                  ESP.getPsramSize() / 1024);
+                  ESP.getPsramSize() / 1024,
+                  ESP.getFreeHeap() / 1024);
     Serial.println("===================================================");
+
+    if (ESP.getPsramSize() == 0) {
+        Serial.println("[MAIN] WARNING: OPI PSRAM not detected! Check qio_opi flash/PSRAM config.");
+    }
 
     g_state.initDefaults();
     NetManager::loadConfig();
@@ -31,12 +36,16 @@ void setup() {
         }
     }
 
+    // Render clean dark-green splash BEFORE enabling backlight (zero white flash on boot)
     UiManager::showBootSplash("Initialisiere Netzwerk...");
+    DisplayHal::enableBacklightAfterBoot();
+
     NetManager::begin();
     MqttBridge::begin();
 
     UiManager::buildDashboard();
-    Serial.println("[MAIN] Dashboard ready!");
+    Serial.printf("[MAIN] Dashboard ready! Free Heap: %u KB | Free PSRAM: %u KB\n",
+                  ESP.getFreeHeap() / 1024, ESP.getFreePsram() / 1024);
 }
 
 void loop() {

@@ -37,7 +37,7 @@ Erzeugt automatisch:
 - `firmware/.pio/build/guition_esp32s3_4848s040/factory.bin` → **Merged Image** (Bootloader + Partitionen + `boot_app0` + App) für **USB-Erstflash**
 
 ### USB-Erstflash (`factory.bin`)
-- **Web-Flasher (Chrome/Edge):** z. B. [Adafruit ESPTool](https://adafruit.github.io/Adafruit_WebSerial_ESPTool/) öffnen, Baud `460800`, Offset **`0x0`**, `factory.bin` flashen.
+- **Web-Flasher (Chrome/Edge):** z. B. [Adafruit ESPTool](https://adafruit.github.io/Adafruit_WebSerial_ESPTool/) öffnen, Baud `460800`, Offset **`0x0`**, `factory.bin` flashen (Daten-USB-Kabel nutzen; bei CH340 bevorzugt USB-A auf USB-C, nicht 921600 Baud).
 - **CLI (`esptool.py`):**
   ```bash
   esptool.py --chip esp32s3 --baud 460800 write_flash 0x0 factory.bin
@@ -46,7 +46,7 @@ Erzeugt automatisch:
 ### Ersteinrichtung & OTA
 1. Nach dem Erstflash öffnet das Panel das WLAN **`Bluetenwerk-Panel`** (offen, Captive Portal unter `http://192.168.4.1/`).
 2. WLAN-Daten & Mosquitto MQTT-Broker eintragen → **Speichern & Neustarten**.
-3. Danach ist das Panel im LAN unter **`http://grow-panel.local/`** und Browser-OTA unter **`http://grow-panel.local/ota`** erreichbar (IP & Setup-AP-Button auch jederzeit per Tipp auf das Blütenwerk-Logo oben links abrufbar).
+3. Danach ist das Panel im LAN unter **`http://grow-panel.local/`** und Browser-OTA unter **`http://grow-panel.local/ota`** erreichbar (IP & Setup-AP-Button auch jederzeit per Tipp auf das Blütenwerk-Logo oben links abrufbar). Während eines OTA-Updates schaltet das Backlight kurz auf 0 %, um RGB-DMA-Flackern beim Flash-Schreiben zu vermeiden.
 
 ---
 

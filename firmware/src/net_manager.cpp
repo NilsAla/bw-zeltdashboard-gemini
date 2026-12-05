@@ -143,7 +143,7 @@ static void handleRoot() {
     html += F("' placeholder='growzelt'>"
               "<label class='chk'><input type='checkbox' name='t_flip' value='1'");
     if (g_net_cfg.touch_flip) html += F(" checked");
-    html += F("> Touch 180° drehen (nur falls Touch spiegelverkehrt)</label>"
+    html += F("> Display &amp; Touch um 180° drehen (Überkopf-Montage)</label>"
               "<button type='submit'>Speichern &amp; Neustarten</button></form></div></body></html>");
 
     s_server.send(200, "text/html; charset=utf-8", html);
@@ -243,17 +243,17 @@ static void handleOtaPage() {
 
 static void handleOtaUpload() {
     HTTPUpload &upload = s_server.upload();
-    static size_t s_expected_size = 0;
 
     if (upload.status == UPLOAD_FILE_START) {
         Serial.printf("[OTA] Start: %s\n", upload.filename.c_str());
         g_state.ota_in_progress = true;
         g_state.ota_progress_pct = 0;
-        s_expected_size = s_server.hasHeader("Content-Length")
-                              ? (size_t)s_server.header("Content-Length").toInt()
-                              : 0;
-        DisplayHal::forceBacklightPercent(40); // Dim slightly during flash write
-        UiManager::showOtaOverlay(0, "OTA Update startet...");
+
+        // Best practice for ESP32-S3 RGB panels: turn backlight OFF during SPI flash erase/write
+        // to completely eliminate RGB DMA underrun flicker/scrolling while flashing.
+        UiManager::showOtaOverlay(0, "OTA Update läuft...");
+        delay(80);
+        DisplayHal::forceBacklightPercent(0);
 
         if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
             Update.printError(Serial);
@@ -262,28 +262,20 @@ static void handleOtaUpload() {
         if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
             Update.printError(Serial);
         }
-        uint8_t pct = 0;
-        if (s_expected_size > 0) {
-            uint32_t raw = (uint32_t)((upload.totalSize * 100ULL) / s_expected_size);
-            pct = (raw > 99) ? 99 : (uint8_t)raw;
-        }
-        if (pct != g_state.ota_progress_pct) {
-            g_state.ota_progress_pct = pct;
-            UiManager::showOtaOverlay(pct, "Flashe Firmware...");
-        }
     } else if (upload.status == UPLOAD_FILE_END) {
         if (Update.end(true)) {
             Serial.printf("[OTA] Success: %u bytes\n", upload.totalSize);
             g_state.ota_progress_pct = 100;
-            UiManager::showOtaOverlay(100, "Fertig! Neustart...");
         } else {
             Update.printError(Serial);
             g_state.ota_in_progress = false;
+            DisplayHal::resumeBacklightAuto();
             UiManager::showOtaOverlay(0, "OTA fehlgeschlagen!");
         }
     } else if (upload.status == UPLOAD_FILE_ABORTED) {
         Update.abort();
         g_state.ota_in_progress = false;
+        DisplayHal::resumeBacklightAuto();
         Serial.println("[OTA] Aborted");
     }
 }
@@ -292,10 +284,11 @@ static void handleOtaDone() {
     if (Update.hasError()) {
         s_server.send(500, "text/plain", Update.errorString());
         g_state.ota_in_progress = false;
+        DisplayHal::resumeBacklightAuto();
     } else {
         s_server.send(200, "text/plain", "OK");
         s_reboot_pending = true;
-        s_reboot_at_ms = millis() + 1200;
+        s_reboot_at_ms = millis() + 800;
     }
 }
 
@@ -426,6 +419,7 @@ void begin() {
     UiManager::updateBootSplash(msg);
 
     WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false); // Low-latency MQTT, mDNS & Web-OTA without modem-sleep stalls
     WiFi.begin(g_net_cfg.wifi_ssid, g_net_cfg.wifi_pass);
 
     uint32_t start = millis();
@@ -451,6 +445,8 @@ void begin() {
 
 void loop() {
     if (s_reboot_pending && (int32_t)(millis() - s_reboot_at_ms) >= 0) {
+        DisplayHal::forceBacklightPercent(0);
+        delay(20);
         ESP.restart();
     }
 

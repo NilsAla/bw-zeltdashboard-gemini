@@ -119,4 +119,6 @@ static const uint8_t bw_st7701_init_operations[] = {
     BEGIN_WRITE,
     WRITE_COMMAND_8, 0x29,   // Display On
     END_WRITE,
+
+    DELAY, 20,
 };

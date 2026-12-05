@@ -15,10 +15,11 @@
 #define SCREEN_WIDTH      480
 #define SCREEN_HEIGHT     480
 
-// ST7701S 3-wire SWSPI init pins
+// ST7701S 3-wire SWSPI init pins (shared SCK=48, MOSI=47 with microSD)
 #define LCD_SPI_CS        39
 #define LCD_SPI_SCK       48
 #define LCD_SPI_MOSI      47
+#define SD_SPI_CS         42      // Deselect HIGH before display init to avoid bus conflict
 
 // 16-bit RGB parallel bus
 #define LCD_DE            18
