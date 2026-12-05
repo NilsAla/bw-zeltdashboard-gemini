@@ -1,0 +1,1014 @@
+# ==============================================================================
+# Blütenwerk Münster e.V. – Growzelt Home Assistant Package
+# ==============================================================================
+# Einbindung in configuration.yaml:
+#   homeassistant:
+#     packages: !include_dir_named packages
+#
+# Datei nach /config/packages/growzelt.yaml kopieren.
+# Lokalen Kalender anlegen:
+#   Einstellungen -> Geräte & Dienste -> Integration hinzufügen -> "Lokaler Kalender"
+#   Name: "Grow Tagebuch"  -> Entity-ID: calendar.grow_tagebuch
+#
+# MQTT Topics (Mosquitto):
+#   HA -> Panel (retained):
+#     growzelt/state/climate
+#     growzelt/state/history
+#     growzelt/state/pots
+#     growzelt/state/timers
+#   Panel -> HA (commands):
+#     growzelt/cmd/water      {"pot":1..6,"ml":500}
+#     growzelt/cmd/drain      {"pot":1..6,"ec":1.9,"ph":5.8}
+#     growzelt/cmd/top        {"pot":1..6}
+#     growzelt/cmd/canister   {"action":"start","liters":10,"mix":"C"} | {"action":"empty"}
+#     growzelt/cmd/saucer     {"action":"ack"}
+#     growzelt/cmd/calibrate  {"pen":"ph"|"ec"}
+#     growzelt/cmd/mix        {"mix":"A"|"B"|"C"}
+#     growzelt/cmd/sync       {}
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# 1. Helfer: Setup, Sorten, Woche, Dünger-Mix (Athena Pro Pulver: Core + Grow)
+# ------------------------------------------------------------------------------
+input_boolean:
+  growzelt_initialized:
+    name: "Growzelt Initialisiert (Start Woche 4)"
+    icon: mdi:check-circle-outline
+  growzelt_untersetzer_faellig:
+    name: "Growzelt Untersetzer Drain prüfen"
+    icon: mdi:water-alert
+  growzelt_kanister_abgelaufen:
+    name: "Growzelt Kanister 72h abgelaufen"
+    icon: mdi:flask-empty-off-outline
+
+input_text:
+  growzelt_sorte_a:
+    name: "Growzelt Sorte A (P1-P3)"
+    max: 32
+    icon: mdi:sprout
+  growzelt_sorte_b:
+    name: "Growzelt Sorte B (P4-P6)"
+    max: 32
+    icon: mdi:sprout-outline
+
+  # Letztes Gießdatum (Format TT.MM.)
+  growzelt_p1_wasser_datum:
+    name: "P1 Gießdatum"
+    max: 16
+  growzelt_p2_wasser_datum:
+    name: "P2 Gießdatum"
+    max: 16
+  growzelt_p3_wasser_datum:
+    name: "P3 Gießdatum"
+    max: 16
+  growzelt_p4_wasser_datum:
+    name: "P4 Gießdatum"
+    max: 16
+  growzelt_p5_wasser_datum:
+    name: "P5 Gießdatum"
+    max: 16
+  growzelt_p6_wasser_datum:
+    name: "P6 Gießdatum"
+    max: 16
+
+  # Letztes Topping-Datum (Format TT.MM.)
+  growzelt_p1_getoppt:
+    name: "P1 Getoppt"
+    max: 16
+  growzelt_p2_getoppt:
+    name: "P2 Getoppt"
+    max: 16
+  growzelt_p3_getoppt:
+    name: "P3 Getoppt"
+    max: 16
+  growzelt_p4_getoppt:
+    name: "P4 Getoppt"
+    max: 16
+  growzelt_p5_getoppt:
+    name: "P5 Getoppt"
+    max: 16
+  growzelt_p6_getoppt:
+    name: "P6 Getoppt"
+    max: 16
+
+input_select:
+  growzelt_duenger_mix:
+    name: "Growzelt Dünger-Mix (Pulver)"
+    icon: mdi:flask-outline
+    options:
+      - "C"   # Woche 4+:    Core 0,555 g/L, Grow 0,925 g/L -> Ziel-EC 1,9 (Basis 0,5)
+      - "B"   # Woche 2-3:   Core 0,396 g/L, Grow 0,660 g/L -> Ziel-EC 1,5 (Basis 0,5)
+      - "A"   # W1 / Spülen: Core 0,238 g/L, Grow 0,396 g/L -> Ziel-EC 1,1 (Basis 0,5)
+
+input_number:
+  growzelt_woche:
+    name: "Growzelt Aktuelle Woche"
+    min: 1
+    max: 20
+    step: 1
+    mode: box
+    icon: mdi:calendar-week
+  growzelt_untersetzer_topf:
+    name: "Growzelt Untersetzer-Timer Topf"
+    min: 0
+    max: 6
+    step: 1
+    mode: box
+
+  # Letzte Gießmenge (ml) pro Topf
+  growzelt_p1_wasser_ml:
+    name: "P1 Gießmenge"
+    min: 0
+    max: 5000
+    step: 50
+    unit_of_measurement: ml
+    mode: box
+  growzelt_p2_wasser_ml:
+    name: "P2 Gießmenge"
+    min: 0
+    max: 5000
+    step: 50
+    unit_of_measurement: ml
+    mode: box
+  growzelt_p3_wasser_ml:
+    name: "P3 Gießmenge"
+    min: 0
+    max: 5000
+    step: 50
+    unit_of_measurement: ml
+    mode: box
+  growzelt_p4_wasser_ml:
+    name: "P4 Gießmenge"
+    min: 0
+    max: 5000
+    step: 50
+    unit_of_measurement: ml
+    mode: box
+  growzelt_p5_wasser_ml:
+    name: "P5 Gießmenge"
+    min: 0
+    max: 5000
+    step: 50
+    unit_of_measurement: ml
+    mode: box
+  growzelt_p6_wasser_ml:
+    name: "P6 Gießmenge"
+    min: 0
+    max: 5000
+    step: 50
+    unit_of_measurement: ml
+    mode: box
+
+  # Drain-EC (mS/cm) pro Topf (0 = noch nicht gemessen)
+  growzelt_p1_drain_ec:
+    name: "P1 Drain-EC"
+    min: 0
+    max: 8
+    step: 0.1
+    unit_of_measurement: mS/cm
+    mode: box
+  growzelt_p2_drain_ec:
+    name: "P2 Drain-EC"
+    min: 0
+    max: 8
+    step: 0.1
+    unit_of_measurement: mS/cm
+    mode: box
+  growzelt_p3_drain_ec:
+    name: "P3 Drain-EC"
+    min: 0
+    max: 8
+    step: 0.1
+    unit_of_measurement: mS/cm
+    mode: box
+  growzelt_p4_drain_ec:
+    name: "P4 Drain-EC"
+    min: 0
+    max: 8
+    step: 0.1
+    unit_of_measurement: mS/cm
+    mode: box
+  growzelt_p5_drain_ec:
+    name: "P5 Drain-EC"
+    min: 0
+    max: 8
+    step: 0.1
+    unit_of_measurement: mS/cm
+    mode: box
+  growzelt_p6_drain_ec:
+    name: "P6 Drain-EC"
+    min: 0
+    max: 8
+    step: 0.1
+    unit_of_measurement: mS/cm
+    mode: box
+
+  # Drain-pH pro Topf (0 = noch nicht gemessen)
+  growzelt_p1_drain_ph:
+    name: "P1 Drain-pH"
+    min: 0
+    max: 10
+    step: 0.1
+    mode: box
+  growzelt_p2_drain_ph:
+    name: "P2 Drain-pH"
+    min: 0
+    max: 10
+    step: 0.1
+    mode: box
+  growzelt_p3_drain_ph:
+    name: "P3 Drain-pH"
+    min: 0
+    max: 10
+    step: 0.1
+    mode: box
+  growzelt_p4_drain_ph:
+    name: "P4 Drain-pH"
+    min: 0
+    max: 10
+    step: 0.1
+    mode: box
+  growzelt_p5_drain_ph:
+    name: "P5 Drain-pH"
+    min: 0
+    max: 10
+    step: 0.1
+    mode: box
+  growzelt_p6_drain_ph:
+    name: "P6 Drain-pH"
+    min: 0
+    max: 10
+    step: 0.1
+    mode: box
+
+input_datetime:
+  growzelt_ph_kalibriert:
+    name: "pH-Stift zuletzt kalibriert"
+    has_date: true
+    has_time: false
+    icon: mdi:ph
+  growzelt_ec_kalibriert:
+    name: "EC-Stift zuletzt kalibriert"
+    has_date: true
+    has_time: false
+    icon: mdi:flash-outline
+
+# ------------------------------------------------------------------------------
+# 2. Timer: 30-Min-Untersetzer & 72h-Kanister (mit Restore über HA-Neustarts)
+# ------------------------------------------------------------------------------
+timer:
+  growzelt_untersetzer:
+    name: "Growzelt Untersetzer-Timer (30 Min)"
+    duration: "00:30:00"
+    restore: true
+    icon: mdi:timer-sand
+  growzelt_kanister:
+    name: "Growzelt Kanister 3-Tage-Countdown (72h)"
+    duration: "72:00:00"
+    restore: true
+    icon: mdi:barrel
+
+# ------------------------------------------------------------------------------
+# 3. Template Sensoren: 24h Klima-Ringpuffer, Feed-EC, Alarme & Kalibrierung
+# ------------------------------------------------------------------------------
+template:
+  # Stündlicher 24h-Klima-Ringpuffer inkl. Licht/Dunkel-Flag (ohne 255-Zeichen-Limit)
+  - trigger:
+      - trigger: time_pattern
+        minutes: 0
+        id: hourly
+      - trigger: homeassistant
+        event: start
+        id: ha_start
+    sensor:
+      - name: "Growzelt Klima 24h Verlauf"
+        unique_id: growzelt_klima_24h_verlauf
+        icon: mdi:chart-line
+        state: "{{ now().strftime('%H:%M') }}"
+        attributes:
+          t: >
+            {% set prev = (this.attributes.t if this is defined and this.attributes is defined and this.attributes.t is defined else []) | list %}
+            {% set cur = (states('sensor.mh_cb43_9c139e196a54_temperature') | float(24.0)) | round(1) %}
+            {% if trigger.id == 'ha_start' and prev | length > 0 %}
+              {{ prev }}
+            {% else %}
+              {{ (prev + [cur])[-24:] }}
+            {% endif %}
+          h: >
+            {% set prev = (this.attributes.h if this is defined and this.attributes is defined and this.attributes.h is defined else []) | list %}
+            {% set cur = (states('sensor.mh_cb43_9c139e196a54_humidity') | float(55.0)) | round(0) | int %}
+            {% if trigger.id == 'ha_start' and prev | length > 0 %}
+              {{ prev }}
+            {% else %}
+              {{ (prev + [cur])[-24:] }}
+            {% endif %}
+          v: >
+            {% set prev = (this.attributes.v if this is defined and this.attributes is defined and this.attributes.v is defined else []) | list %}
+            {% set cur = (states('sensor.mh_cb43_9c139e196a54_vpd') | float(1.1)) | round(2) %}
+            {% if trigger.id == 'ha_start' and prev | length > 0 %}
+              {{ prev }}
+            {% else %}
+              {{ (prev + [cur])[-24:] }}
+            {% endif %}
+          d: >
+            {% set prev = (this.attributes.d if this is defined and this.attributes is defined and this.attributes.d is defined else []) | list %}
+            {% set cur = 1 if is_state('binary_sensor.mh_cb43_9c139e196a54_day_sensor', 'on') else 0 %}
+            {% if trigger.id == 'ha_start' and prev | length > 0 %}
+              {{ prev }}
+            {% else %}
+              {{ (prev + [cur])[-24:] }}
+            {% endif %}
+
+  - sensor:
+      - name: "Growzelt Ziel Feed-EC"
+        unique_id: growzelt_feed_ec
+        unit_of_measurement: mS/cm
+        icon: mdi:flash
+        state: >
+          {% set m = states('input_select.growzelt_duenger_mix') %}
+          {% if m == 'A' %}1.1
+          {% elif m == 'B' %}1.5
+          {% else %}1.9{% endif %}
+
+      - name: "Growzelt pH-Stift Resttage"
+        unique_id: growzelt_ph_cal_days
+        unit_of_measurement: d
+        icon: mdi:ph
+        state: >
+          {% set d = states('input_datetime.growzelt_ph_kalibriert') %}
+          {% if d not in ['unknown', 'unavailable', ''] %}
+            {{ 14 - (now().date() - strptime(d, '%Y-%m-%d').date()).days }}
+          {% else %}
+            14
+          {% endif %}
+
+      - name: "Growzelt EC-Stift Resttage"
+        unique_id: growzelt_ec_cal_days
+        unit_of_measurement: d
+        icon: mdi:flash-outline
+        state: >
+          {% set d = states('input_datetime.growzelt_ec_kalibriert') %}
+          {% if d not in ['unknown', 'unavailable', ''] %}
+            {{ 30 - (now().date() - strptime(d, '%Y-%m-%d').date()).days }}
+          {% else %}
+            30
+          {% endif %}
+
+  - binary_sensor:
+      - name: "Growzelt Salzstau Alarm"
+        unique_id: growzelt_salzstau_alarm
+        device_class: problem
+        state: >
+          {% set feed = states('sensor.growzelt_ziel_feed_ec') | float(1.9) %}
+          {% set ecs = [
+            states('input_number.growzelt_p1_drain_ec') | float(0),
+            states('input_number.growzelt_p2_drain_ec') | float(0),
+            states('input_number.growzelt_p3_drain_ec') | float(0),
+            states('input_number.growzelt_p4_drain_ec') | float(0),
+            states('input_number.growzelt_p5_drain_ec') | float(0),
+            states('input_number.growzelt_p6_drain_ec') | float(0)
+          ] %}
+          {{ ecs | select('>', 0) | select('>=', feed + 1.0) | list | length > 0 }}
+
+      - name: "Growzelt Drain-pH Alarm"
+        unique_id: growzelt_drain_ph_alarm
+        device_class: problem
+        state: >
+          {% set phs = [
+            states('input_number.growzelt_p1_drain_ph') | float(0),
+            states('input_number.growzelt_p2_drain_ph') | float(0),
+            states('input_number.growzelt_p3_drain_ph') | float(0),
+            states('input_number.growzelt_p4_drain_ph') | float(0),
+            states('input_number.growzelt_p5_drain_ph') | float(0),
+            states('input_number.growzelt_p6_drain_ph') | float(0)
+          ] %}
+          {% set measured = phs | select('>', 0) | list %}
+          {{ (measured | select('<', 5.5) | list | length > 0) or (measured | select('>', 6.5) | list | length > 0) }}
+
+# ------------------------------------------------------------------------------
+# 4. Skripte: MQTT Retained State Publisher
+# ------------------------------------------------------------------------------
+script:
+  growzelt_publish_climate:
+    alias: "Growzelt MQTT: Klima veröffentlichen"
+    mode: restart
+    sequence:
+      - action: mqtt.publish
+        data:
+          topic: "growzelt/state/climate"
+          retain: true
+          qos: 0
+          payload: >
+            {% set exhaust = state_attr('fan.mh_cb43_9c139e196a54_blower_inline_fan', 'percentage') | int(0)
+               if is_state('fan.mh_cb43_9c139e196a54_blower_inline_fan', 'on') else 0 %}
+            {% set circ = state_attr('fan.mh_cb43_9c139e196a54_oscillating_fan', 'percentage') | int(0)
+               if is_state('fan.mh_cb43_9c139e196a54_oscillating_fan', 'on') else 0 %}
+            {{ {
+              "temp": (states('sensor.mh_cb43_9c139e196a54_temperature') | float(0)) | round(1),
+              "rh": (states('sensor.mh_cb43_9c139e196a54_humidity') | float(0)) | round(1),
+              "vpd": (states('sensor.mh_cb43_9c139e196a54_vpd') | float(0)) | round(2),
+              "day": 1 if is_state('binary_sensor.mh_cb43_9c139e196a54_day_sensor', 'on') else 0,
+              "exhaust": exhaust,
+              "circ": circ,
+              "light": 1 if is_state('light.mh_cb43_9c139e196a54_light', 'on') else 0,
+              "week": states('input_number.growzelt_woche') | int(4)
+            } | to_json }}
+
+  growzelt_publish_history:
+    alias: "Growzelt MQTT: 24h Klima-Verlauf veröffentlichen"
+    mode: restart
+    sequence:
+      - action: mqtt.publish
+        data:
+          topic: "growzelt/state/history"
+          retain: true
+          qos: 0
+          payload: >
+            {{ {
+              "t": state_attr('sensor.growzelt_klima_24h_verlauf', 't') | default([], true),
+              "h": state_attr('sensor.growzelt_klima_24h_verlauf', 'h') | default([], true),
+              "v": state_attr('sensor.growzelt_klima_24h_verlauf', 'v') | default([], true),
+              "d": state_attr('sensor.growzelt_klima_24h_verlauf', 'd') | default([], true)
+            } | to_json }}
+
+  growzelt_publish_pots:
+    alias: "Growzelt MQTT: 6 Töpfe veröffentlichen"
+    mode: restart
+    sequence:
+      - action: mqtt.publish
+        data:
+          topic: "growzelt/state/pots"
+          retain: true
+          qos: 0
+          payload: >
+            {% set sa = states('input_text.growzelt_sorte_a') %}
+            {% set sb = states('input_text.growzelt_sorte_b') %}
+            {{ {
+              "strain_a": sa if sa not in ['', 'unknown', 'unavailable'] else 'Sorte A',
+              "strain_b": sb if sb not in ['', 'unknown', 'unavailable'] else 'Sorte B',
+              "pots": [
+                {
+                  "id": 1,
+                  "w_date": states('input_text.growzelt_p1_wasser_datum') | default('', true),
+                  "w_ml": states('input_number.growzelt_p1_wasser_ml') | int(0),
+                  "ec": (states('input_number.growzelt_p1_drain_ec') | float(0)) | round(2),
+                  "ph": (states('input_number.growzelt_p1_drain_ph') | float(0)) | round(2),
+                  "top": states('input_text.growzelt_p1_getoppt') | default('', true)
+                },
+                {
+                  "id": 2,
+                  "w_date": states('input_text.growzelt_p2_wasser_datum') | default('', true),
+                  "w_ml": states('input_number.growzelt_p2_wasser_ml') | int(0),
+                  "ec": (states('input_number.growzelt_p2_drain_ec') | float(0)) | round(2),
+                  "ph": (states('input_number.growzelt_p2_drain_ph') | float(0)) | round(2),
+                  "top": states('input_text.growzelt_p2_getoppt') | default('', true)
+                },
+                {
+                  "id": 3,
+                  "w_date": states('input_text.growzelt_p3_wasser_datum') | default('', true),
+                  "w_ml": states('input_number.growzelt_p3_wasser_ml') | int(0),
+                  "ec": (states('input_number.growzelt_p3_drain_ec') | float(0)) | round(2),
+                  "ph": (states('input_number.growzelt_p3_drain_ph') | float(0)) | round(2),
+                  "top": states('input_text.growzelt_p3_getoppt') | default('', true)
+                },
+                {
+                  "id": 4,
+                  "w_date": states('input_text.growzelt_p4_wasser_datum') | default('', true),
+                  "w_ml": states('input_number.growzelt_p4_wasser_ml') | int(0),
+                  "ec": (states('input_number.growzelt_p4_drain_ec') | float(0)) | round(2),
+                  "ph": (states('input_number.growzelt_p4_drain_ph') | float(0)) | round(2),
+                  "top": states('input_text.growzelt_p4_getoppt') | default('', true)
+                },
+                {
+                  "id": 5,
+                  "w_date": states('input_text.growzelt_p5_wasser_datum') | default('', true),
+                  "w_ml": states('input_number.growzelt_p5_wasser_ml') | int(0),
+                  "ec": (states('input_number.growzelt_p5_drain_ec') | float(0)) | round(2),
+                  "ph": (states('input_number.growzelt_p5_drain_ph') | float(0)) | round(2),
+                  "top": states('input_text.growzelt_p5_getoppt') | default('', true)
+                },
+                {
+                  "id": 6,
+                  "w_date": states('input_text.growzelt_p6_wasser_datum') | default('', true),
+                  "w_ml": states('input_number.growzelt_p6_wasser_ml') | int(0),
+                  "ec": (states('input_number.growzelt_p6_drain_ec') | float(0)) | round(2),
+                  "ph": (states('input_number.growzelt_p6_drain_ph') | float(0)) | round(2),
+                  "top": states('input_text.growzelt_p6_getoppt') | default('', true)
+                }
+              ]
+            } | to_json }}
+
+  growzelt_publish_timers:
+    alias: "Growzelt MQTT: Timer, Mix & Kalibrierung veröffentlichen"
+    mode: restart
+    sequence:
+      - action: mqtt.publish
+        data:
+          topic: "growzelt/state/timers"
+          retain: true
+          qos: 0
+          payload: >
+            {% set s_active = is_state('timer.growzelt_untersetzer', 'active') %}
+            {% set s_fin = state_attr('timer.growzelt_untersetzer', 'finishes_at') %}
+            {% set s_rem = [(as_timestamp(s_fin) - as_timestamp(now())) | int(0), 0] | max if (s_active and s_fin) else 0 %}
+            {% set c_active = is_state('timer.growzelt_kanister', 'active') %}
+            {% set c_fin = state_attr('timer.growzelt_kanister', 'finishes_at') %}
+            {% set c_rem = [(as_timestamp(c_fin) - as_timestamp(now())) | int(0), 0] | max if (c_active and c_fin) else 0 %}
+            {{ {
+              "week": states('input_number.growzelt_woche') | int(4),
+              "mix": states('input_select.growzelt_duenger_mix') | default('C', true),
+              "feed_ec": (states('sensor.growzelt_ziel_feed_ec') | float(1.9)) | round(2),
+              "saucer_active": 1 if s_active else 0,
+              "saucer_done": 1 if is_state('input_boolean.growzelt_untersetzer_faellig', 'on') else 0,
+              "saucer_pot": states('input_number.growzelt_untersetzer_topf') | int(0),
+              "saucer_rem_s": s_rem,
+              "canister_active": 1 if c_active else 0,
+              "canister_rem_s": c_rem,
+              "canister_expired": 1 if is_state('input_boolean.growzelt_kanister_abgelaufen', 'on') else 0,
+              "ph_cal_days": states('sensor.growzelt_ph_stift_resttage') | int(14),
+              "ec_cal_days": states('sensor.growzelt_ec_stift_resttage') | int(30)
+            } | to_json }}
+
+  growzelt_publish_all:
+    alias: "Growzelt MQTT: Vollständiger State-Sync"
+    mode: restart
+    sequence:
+      - action: script.growzelt_publish_climate
+      - action: script.growzelt_publish_history
+      - action: script.growzelt_publish_pots
+      - action: script.growzelt_publish_timers
+
+# ------------------------------------------------------------------------------
+# 5. Automationen: Erststart Woche 4, Live-Bridge, Timer-Alarme, MQTT Commands
+# ------------------------------------------------------------------------------
+automation:
+  # 5.1 Einmalige Initialisierung (Start in Woche 4, Mix C, frische Stifte) + HA-Start Sync
+  - id: growzelt_bootstrap_and_startup
+    alias: "Growzelt: Erststart (Woche 4) & MQTT Sync"
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: mqtt
+        topic: "growzelt/cmd/sync"
+    actions:
+      - if:
+          - condition: state
+            entity_id: input_boolean.growzelt_initialized
+            state: "off"
+        then:
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.growzelt_woche
+            data:
+              value: 4
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.growzelt_duenger_mix
+            data:
+              option: "C"
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.growzelt_sorte_a
+            data:
+              value: "Sorte A"
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.growzelt_sorte_b
+            data:
+              value: "Sorte B"
+          - action: input_datetime.set_datetime
+            target:
+              entity_id:
+                - input_datetime.growzelt_ph_kalibriert
+                - input_datetime.growzelt_ec_kalibriert
+            data:
+              date: "{{ now().strftime('%Y-%m-%d') }}"
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.growzelt_initialized
+      - action: script.growzelt_publish_all
+
+  # 5.2 Live-Klima & Mars Hydro Lüfter/Licht -> MQTT Bridge
+  - id: growzelt_bridge_climate
+    alias: "Growzelt Bridge: Mars Hydro Klima -> MQTT"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id:
+          - sensor.mh_cb43_9c139e196a54_temperature
+          - sensor.mh_cb43_9c139e196a54_humidity
+          - sensor.mh_cb43_9c139e196a54_vpd
+          - binary_sensor.mh_cb43_9c139e196a54_day_sensor
+          - fan.mh_cb43_9c139e196a54_blower_inline_fan
+          - fan.mh_cb43_9c139e196a54_oscillating_fan
+          - light.mh_cb43_9c139e196a54_light
+          - input_number.growzelt_woche
+    actions:
+      - action: script.growzelt_publish_climate
+
+  # 5.3 Stündlicher 24h-Verlauf -> MQTT Bridge
+  - id: growzelt_bridge_history
+    alias: "Growzelt Bridge: 24h Klima-Ringpuffer -> MQTT"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: sensor.growzelt_klima_24h_verlauf
+    actions:
+      - action: script.growzelt_publish_history
+
+  # 5.4 Manuelle Änderungen in HA an Töpfen/Sorten/Mix -> MQTT Bridge
+  - id: growzelt_bridge_helpers
+    alias: "Growzelt Bridge: Helfer-Änderungen -> MQTT"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id:
+          - input_text.growzelt_sorte_a
+          - input_text.growzelt_sorte_b
+          - input_select.growzelt_duenger_mix
+          - input_datetime.growzelt_ph_kalibriert
+          - input_datetime.growzelt_ec_kalibriert
+      - trigger: time
+        at: "00:05:00"
+    actions:
+      - action: script.growzelt_publish_pots
+      - action: script.growzelt_publish_timers
+
+  # 5.5 Periodischer Timer-Heartbeat (alle 5 Min, solange Timer laufen)
+  - id: growzelt_timer_heartbeat
+    alias: "Growzelt: Timer-Sync Heartbeat"
+    triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+    conditions:
+      - condition: or
+        conditions:
+          - condition: state
+            entity_id: timer.growzelt_untersetzer
+            state: "active"
+          - condition: state
+            entity_id: timer.growzelt_kanister
+            state: "active"
+    actions:
+      - action: script.growzelt_publish_timers
+
+  # ----------------------------------------------------------------------------
+  # Panel Commands -> Home Assistant & calendar.grow_tagebuch
+  # ----------------------------------------------------------------------------
+
+  # 5.6 Command: WASSER (Topf gegossen -> Datum, ml, 30-Min-Untersetzer-Timer, Kalender)
+  - id: growzelt_cmd_water
+    alias: "Growzelt CMD: Gießen protokollieren"
+    mode: queued
+    triggers:
+      - trigger: mqtt
+        topic: "growzelt/cmd/water"
+    variables:
+      data: "{{ trigger.payload_json }}"
+      pot: "{{ data.pot | int(0) }}"
+      ml: "{{ data.ml | int(0) }}"
+      strain: >
+        {{ states('input_text.growzelt_sorte_a') if pot <= 3 else states('input_text.growzelt_sorte_b') }}
+    conditions:
+      - condition: template
+        value_template: "{{ pot >= 1 and pot <= 6 and ml > 0 }}"
+    actions:
+      - action: input_text.set_value
+        target:
+          entity_id: "input_text.growzelt_p{{ pot }}_wasser_datum"
+        data:
+          value: "{{ now().strftime('%d.%m.') }}"
+      - action: input_number.set_value
+        target:
+          entity_id: "input_number.growzelt_p{{ pot }}_wasser_ml"
+        data:
+          value: "{{ ml }}"
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.growzelt_untersetzer_topf
+        data:
+          value: "{{ pot }}"
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.growzelt_untersetzer_faellig
+      - action: timer.start
+        target:
+          entity_id: timer.growzelt_untersetzer
+        data:
+          duration: "00:30:00"
+      - action: calendar.create_event
+        continue_on_error: true
+        target:
+          entity_id: calendar.grow_tagebuch
+        data:
+          summary: "Gießen P{{ pot }} ({{ strain }}): {{ ml }} ml"
+          description: "Woche {{ states('input_number.growzelt_woche') | int(4) }} · Mix {{ states('input_select.growzelt_duenger_mix') }} · Ziel-EC {{ states('sensor.growzelt_ziel_feed_ec') }} · Ziel-pH 5.8"
+          start_date_time: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+          end_date_time: "{{ (now() + timedelta(minutes=15)).strftime('%Y-%m-%d %H:%M:%S') }}"
+      - action: script.growzelt_publish_pots
+      - action: script.growzelt_publish_timers
+
+  # 5.7 Command: DRAIN (Drain-EC & Drain-pH -> Werte, Salzstau/pH-Warnung, Kalender)
+  - id: growzelt_cmd_drain
+    alias: "Growzelt CMD: Drain-EC & Drain-pH protokollieren"
+    mode: queued
+    triggers:
+      - trigger: mqtt
+        topic: "growzelt/cmd/drain"
+    variables:
+      data: "{{ trigger.payload_json }}"
+      pot: "{{ data.pot | int(0) }}"
+      ec: "{{ (data.ec | float(0)) | round(2) }}"
+      ph: "{{ (data.ph | float(0)) | round(2) }}"
+      feed_ec: "{{ states('sensor.growzelt_ziel_feed_ec') | float(1.9) }}"
+      delta_ec: "{{ (ec - feed_ec) | round(2) }}"
+      salzstau: "{{ ec > 0 and delta_ec >= 1.0 }}"
+      ph_alarm: "{{ ph > 0 and (ph < 5.5 or ph > 6.5) }}"
+      strain: >
+        {{ states('input_text.growzelt_sorte_a') if pot <= 3 else states('input_text.growzelt_sorte_b') }}
+    conditions:
+      - condition: template
+        value_template: "{{ pot >= 1 and pot <= 6 }}"
+    actions:
+      - action: input_number.set_value
+        target:
+          entity_id: "input_number.growzelt_p{{ pot }}_drain_ec"
+        data:
+          value: "{{ ec }}"
+      - action: input_number.set_value
+        target:
+          entity_id: "input_number.growzelt_p{{ pot }}_drain_ph"
+        data:
+          value: "{{ ph }}"
+      - action: calendar.create_event
+        continue_on_error: true
+        target:
+          entity_id: calendar.grow_tagebuch
+        data:
+          summary: >-
+            Drain P{{ pot }} ({{ strain }}): EC {{ '%.1f' | format(ec) }} · pH {{ '%.1f' | format(ph) }}
+            {%- if salzstau %} [SALZSTAU!]{% endif %}
+            {%- if ph_alarm %} [pH-ALARM!]{% endif %}
+          description: "Input-EC {{ feed_ec }} · Δ EC {{ '%+.2f' | format(delta_ec) }} · Soll-Delta ≤ +0.3 · Soll-pH 5.5–6.5"
+          start_date_time: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+          end_date_time: "{{ (now() + timedelta(minutes=15)).strftime('%Y-%m-%d %H:%M:%S') }}"
+      - if:
+          - condition: template
+            value_template: "{{ salzstau or ph_alarm }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: "growzelt_drain_alarm_p{{ pot }}"
+              title: "Growzelt Alarm – Topf P{{ pot }} ({{ strain }})"
+              message: >-
+                {% if salzstau %}Salzstau erkannt! Drain-EC {{ '%.1f' | format(ec) }} (Δ {{ '%+.2f' | format(delta_ec) }} ≥ +1.0). Mit Mix A (W1/Spülen) durchspülen! {% endif %}
+                {% if ph_alarm %}Drain-pH außerhalb Zielbereich (5.5–6.5): {{ '%.1f' | format(ph) }}.{% endif %}
+      - action: script.growzelt_publish_pots
+
+  # 5.8 Command: GETOPPT (Topping-Datum & Kalender)
+  - id: growzelt_cmd_top
+    alias: "Growzelt CMD: Topping protokollieren"
+    mode: queued
+    triggers:
+      - trigger: mqtt
+        topic: "growzelt/cmd/top"
+    variables:
+      data: "{{ trigger.payload_json }}"
+      pot: "{{ data.pot | int(0) }}"
+      strain: >
+        {{ states('input_text.growzelt_sorte_a') if pot <= 3 else states('input_text.growzelt_sorte_b') }}
+    conditions:
+      - condition: template
+        value_template: "{{ pot >= 1 and pot <= 6 }}"
+    actions:
+      - action: input_text.set_value
+        target:
+          entity_id: "input_text.growzelt_p{{ pot }}_getoppt"
+        data:
+          value: "{{ now().strftime('%d.%m.') }}"
+      - action: calendar.create_event
+        continue_on_error: true
+        target:
+          entity_id: calendar.grow_tagebuch
+        data:
+          summary: "Getoppt: P{{ pot }} ({{ strain }})"
+          description: "Woche {{ states('input_number.growzelt_woche') | int(4) }} · Topf P{{ pot }} getoppt"
+          start_date_time: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+          end_date_time: "{{ (now() + timedelta(minutes=15)).strftime('%Y-%m-%d %H:%M:%S') }}"
+      - action: script.growzelt_publish_pots
+
+  # 5.9 Command: KANISTER (ANGESETZT -> 72h Countdown | WEGGEKIPPT -> Ende)
+  - id: growzelt_cmd_canister
+    alias: "Growzelt CMD: Kanister 72h Countdown"
+    mode: queued
+    triggers:
+      - trigger: mqtt
+        topic: "growzelt/cmd/canister"
+    variables:
+      data: "{{ trigger.payload_json }}"
+      act: "{{ data.action | default('') }}"
+      liters: "{{ data.liters | float(0) }}"
+      mix: "{{ data.mix | default(states('input_select.growzelt_duenger_mix')) }}"
+      core_g: >-
+        {% if mix == 'A' %}{{ (liters * 0.238) | round(2) }}
+        {% elif mix == 'B' %}{{ (liters * 0.396) | round(2) }}
+        {% else %}{{ (liters * 0.555) | round(2) }}{% endif %}
+      grow_g: >-
+        {% if mix == 'A' %}{{ (liters * 0.396) | round(2) }}
+        {% elif mix == 'B' %}{{ (liters * 0.660) | round(2) }}
+        {% else %}{{ (liters * 0.925) | round(2) }}{% endif %}
+    actions:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ act == 'start' }}"
+            sequence:
+              - if:
+                  - condition: template
+                    value_template: "{{ mix in ['A', 'B', 'C'] }}"
+                then:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.growzelt_duenger_mix
+                    data:
+                      option: "{{ mix }}"
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.growzelt_kanister_abgelaufen
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: growzelt_kanister_expired
+              - action: timer.start
+                target:
+                  entity_id: timer.growzelt_kanister
+                data:
+                  duration: "72:00:00"
+              - action: calendar.create_event
+                continue_on_error: true
+                target:
+                  entity_id: calendar.grow_tagebuch
+                data:
+                  summary: "Kanister angesetzt: {{ liters | int }}L · Mix {{ mix }}"
+                  description: "Athena Pro Pulver: Core {{ core_g }} g · Grow {{ grow_g }} g · Ziel-pH 5.8 · Haltbar 72h"
+                  start_date_time: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+                  end_date_time: "{{ (now() + timedelta(minutes=15)).strftime('%Y-%m-%d %H:%M:%S') }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ act == 'empty' }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.growzelt_kanister
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.growzelt_kanister_abgelaufen
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: growzelt_kanister_expired
+              - action: calendar.create_event
+                continue_on_error: true
+                target:
+                  entity_id: calendar.grow_tagebuch
+                data:
+                  summary: "Kanister weggekippt / geleert"
+                  description: "72h-Countdown beendet"
+                  start_date_time: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+                  end_date_time: "{{ (now() + timedelta(minutes=15)).strftime('%Y-%m-%d %H:%M:%S') }}"
+      - action: script.growzelt_publish_timers
+
+  # 5.10 Command: UNTERSETZER quittieren
+  - id: growzelt_cmd_saucer
+    alias: "Growzelt CMD: Untersetzer-Timer quittieren"
+    triggers:
+      - trigger: mqtt
+        topic: "growzelt/cmd/saucer"
+    actions:
+      - action: timer.cancel
+        target:
+          entity_id: timer.growzelt_untersetzer
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.growzelt_untersetzer_faellig
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: growzelt_untersetzer_done
+      - action: script.growzelt_publish_timers
+
+  # 5.11 Command: KALIBRIERUNG (pH-Stift 14d / EC-Stift 30d)
+  - id: growzelt_cmd_calibrate
+    alias: "Growzelt CMD: Messstift kalibriert"
+    mode: queued
+    triggers:
+      - trigger: mqtt
+        topic: "growzelt/cmd/calibrate"
+    variables:
+      pen: "{{ trigger.payload_json.pen | default('') }}"
+    actions:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ pen == 'ph' }}"
+            sequence:
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.growzelt_ph_kalibriert
+                data:
+                  date: "{{ now().strftime('%Y-%m-%d') }}"
+              - action: calendar.create_event
+                continue_on_error: true
+                target:
+                  entity_id: calendar.grow_tagebuch
+                data:
+                  summary: "pH-Stift kalibriert (14d)"
+                  description: "Nächste Kalibrierung fällig in 14 Tagen"
+                  start_date_time: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+                  end_date_time: "{{ (now() + timedelta(minutes=15)).strftime('%Y-%m-%d %H:%M:%S') }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ pen == 'ec' }}"
+            sequence:
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.growzelt_ec_kalibriert
+                data:
+                  date: "{{ now().strftime('%Y-%m-%d') }}"
+              - action: calendar.create_event
+                continue_on_error: true
+                target:
+                  entity_id: calendar.grow_tagebuch
+                data:
+                  summary: "EC-Stift kalibriert (30d)"
+                  description: "Nächste Kalibrierung fällig in 30 Tagen"
+                  start_date_time: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+                  end_date_time: "{{ (now() + timedelta(minutes=15)).strftime('%Y-%m-%d %H:%M:%S') }}"
+      - action: script.growzelt_publish_timers
+
+  # 5.12 Command: DÜNGER-MIX umschalten (A / B / C)
+  - id: growzelt_cmd_mix
+    alias: "Growzelt CMD: Dünger-Mix setzen"
+    triggers:
+      - trigger: mqtt
+        topic: "growzelt/cmd/mix"
+    variables:
+      mix: "{{ trigger.payload_json.mix | default('') }}"
+    conditions:
+      - condition: template
+        value_template: "{{ mix in ['A', 'B', 'C'] }}"
+    actions:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.growzelt_duenger_mix
+        data:
+          option: "{{ mix }}"
+      - action: script.growzelt_publish_timers
+
+  # ----------------------------------------------------------------------------
+  # Timer-Ablauf Warnungen (30-Min-Untersetzer & 72h-Kanister)
+  # ----------------------------------------------------------------------------
+
+  # 5.13 30-Min-Untersetzer-Timer abgelaufen
+  - id: growzelt_saucer_timer_finished
+    alias: "Growzelt Warnung: 30-Min-Untersetzer abgelaufen"
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.growzelt_untersetzer
+    actions:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.growzelt_untersetzer_faellig
+      - action: persistent_notification.create
+        data:
+          notification_id: growzelt_untersetzer_done
+          title: "Growzelt: Untersetzer kontrollieren (30 Min)"
+          message: "30 Minuten nach dem Gießen (Topf P{{ states('input_number.growzelt_untersetzer_topf') | int(1) }}) sind um – Drain messen & Untersetzer leeren!"
+      - action: script.growzelt_publish_timers
+
+  # 5.14 72h-Kanister-Countdown abgelaufen
+  - id: growzelt_canister_timer_finished
+    alias: "Growzelt Warnung: 72h-Kanister abgelaufen"
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.growzelt_kanister
+    actions:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.growzelt_kanister_abgelaufen
+      - action: persistent_notification.create
+        data:
+          notification_id: growzelt_kanister_expired
+          title: "Growzelt Warnung: Kanister abgelaufen (72h)"
+          message: "Die Nährlösung steht seit 72 Stunden – bitte wegkippen und frisch ansetzen!"
+      - action: calendar.create_event
+        continue_on_error: true
+        target:
+          entity_id: calendar.grow_tagebuch
+        data:
+          summary: "WARNUNG: Kanister abgelaufen (72h)"
+          description: "Nährlösung nach 3 Tagen verwerfen"
+          start_date_time: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+          end_date_time: "{{ (now() + timedelta(minutes=15)).strftime('%Y-%m-%d %H:%M:%S') }}"
+      - action: script.growzelt_publish_timers
