@@ -4,7 +4,7 @@
 // =============================================================================
 // Firmware Metadata
 // =============================================================================
-#define FW_VERSION        "1.0.1"
+#define FW_VERSION        "1.0.2"
 #define FW_NAME           "grow-panel-gemini"
 #define AP_SSID           "grow-panel-gemini"
 #define MDNS_HOSTNAME     "grow-panel-gemini"

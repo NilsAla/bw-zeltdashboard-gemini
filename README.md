@@ -14,7 +14,7 @@ Pfeilschnelle, cleane C++-Firmware (**PlatformIO · LVGL 8.3 · Arduino_GFX · M
 - **Null Störlicht in der 6h-Dunkelphase:** Backlight-PWM (GPIO 38, 150 Hz) schaltet nach **20 s** komplett auf **0 %** ab und weckt bei Touch sanft auf **15 %** auf (erster Touch wird geschluckt – kein versehentliches Drücken im Dunkeln).
 - **Max. 3 Reiter unten (`ZELT` · `KLIMA` · `DÜNGER`):**
   1. **`ZELT`:** Groß **TEMP · RLF · VPD**, darunter Zelt-Quadrat mit **6 großen Topf-Quadraten** (`P1–P3` Sorte A `#BBFF00`, `P4–P6` Sorte B `#AF81C2`), Drain-EC & letztem Gießdatum (orangener Rahmen bei Salzstau `Δ EC ≥ +1,0` oder pH `< 5,5` / `> 6,5`). Tipp öffnet **Modal-Popup** mit Sorte, Topping-Status + **`GETOPPT`**-Button, **`WASSER`** (`+50/+100/+200/+250/+500 ml`, Reset `0`, **`OK`** inkl. 30-Min-Untersetzer-Timer) und **`DRAIN`** (EC & pH `±0.5 / ±0.1` + **`OK`**).
-  2. **`KLIMA`:** Natives `lv_chart` Liniendiagramm (Temp, RLF, VPD) mit **hell/dunkel-Hintergrundbändern** (18h Licht / 6h Dunkel), **`24h / 12h`**-Umschalter sowie groß **ABLUFT (%)** und **UMLUFT (%)**.
+  2. **`KLIMA`:** Umschaltbares natives `lv_chart` Einzelwert-Liniendiagramm (**`TEMP` | `RLF` | `VPD`** – immer nur 1 Wert gleichzeitig), voll beschriftete **Y- & X-Achse** + Live-Wert & **Min/Max**, **hell/dunkel-Hintergrundbänder** (18h Licht / 6h Dunkel), **`24h / 12h`**-Umschalter sowie groß **ABLUFT (%)** und **UMLUFT (%)**.
   3. **`DÜNGER` (nur Pulver – Athena Pro Core & Grow, kein Flüssigdünger, kein Cleanse):**
      - **`W1 / Spülen`** (`Mix A`: Core `0,238 g/L`, Grow `0,396 g/L` · Ziel-EC `1,1`)
      - **`Woche 2–3`** (`Mix B`: Core `0,396 g/L`, Grow `0,660 g/L` · Ziel-EC `1,5`)

@@ -125,16 +125,18 @@ struct PotTileWidgets {
 PotTileWidgets s_pot_tiles[6];
 
 // =============================================================================
-// Tab 2: KLIMA
+// Tab 2: KLIMA (switchbar: immer nur 1 Messwert gleichzeitig + Achsenbeschriftung)
 // =============================================================================
+uint8_t s_chart_metric = 0; // 0=TEMP, 1=RLF, 2=VPD
 bool s_chart_12h = false;
+lv_obj_t *s_btn_metric[3] = {};
 lv_obj_t *s_btn_24h = nullptr;
 lv_obj_t *s_btn_12h = nullptr;
-lv_obj_t *s_lbl_klima_legend = nullptr;
+lv_obj_t *s_lbl_chart_title = nullptr;
+lv_obj_t *s_lbl_chart_minmax = nullptr;
 lv_obj_t *s_chart = nullptr;
-lv_chart_series_t *s_ser_temp = nullptr;
-lv_chart_series_t *s_ser_rh = nullptr;
-lv_chart_series_t *s_ser_vpd = nullptr;
+lv_chart_series_t *s_ser_active = nullptr;
+lv_obj_t *s_lbl_chart_y[5] = {};
 lv_obj_t *s_lbl_chart_x[5] = {};
 lv_obj_t *s_lbl_chart_empty = nullptr;
 lv_obj_t *s_lbl_exhaust_val = nullptr;
@@ -534,16 +536,42 @@ static void onChartDrawPartBegin(lv_event_t *e) {
     }
 }
 
+static lv_color_t metricColor(uint8_t metric) {
+    if (metric == 1) return cCyan();
+    if (metric == 2) return cViolet();
+    return cLime();
+}
+
+static void updateMetricButtons() {
+    for (uint8_t i = 0; i < 3; ++i) {
+        if (!s_btn_metric[i]) continue;
+        bool act = (i == s_chart_metric);
+        lv_color_t accent = metricColor(i);
+        lv_obj_set_style_bg_color(s_btn_metric[i], act ? accent : cCard(), 0);
+        lv_obj_set_style_border_color(s_btn_metric[i], act ? accent : cBorder(), 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(s_btn_metric[i], 0), act ? cBg() : cDim(), 0);
+    }
+}
+
+static void onChartMetricSelect(lv_event_t *e) {
+    uint8_t m = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
+    if (m > 2) return;
+    s_chart_metric = m;
+    updateMetricButtons();
+    g_state.dirty_climate = true;
+    g_state.dirty_history = true;
+}
+
 static void onChartSpanToggle(lv_event_t *e) {
     bool use12h = ((uintptr_t)lv_event_get_user_data(e) != 0);
     s_chart_12h = use12h;
 
-    lv_obj_set_style_bg_color(s_btn_24h, use12h ? cCard() : cLime(), 0);
-    lv_obj_set_style_border_color(s_btn_24h, use12h ? cBorder() : cLime(), 0);
+    lv_obj_set_style_bg_color(s_btn_24h, use12h ? cCard() : cText(), 0);
+    lv_obj_set_style_border_color(s_btn_24h, use12h ? cBorder() : cText(), 0);
     lv_obj_set_style_text_color(lv_obj_get_child(s_btn_24h, 0), use12h ? cDim() : cBg(), 0);
 
-    lv_obj_set_style_bg_color(s_btn_12h, use12h ? cLime() : cCard(), 0);
-    lv_obj_set_style_border_color(s_btn_12h, use12h ? cLime() : cBorder(), 0);
+    lv_obj_set_style_bg_color(s_btn_12h, use12h ? cText() : cCard(), 0);
+    lv_obj_set_style_border_color(s_btn_12h, use12h ? cText() : cBorder(), 0);
     lv_obj_set_style_text_color(lv_obj_get_child(s_btn_12h, 0), use12h ? cBg() : cDim(), 0);
 
     g_state.dirty_history = true;
@@ -810,84 +838,100 @@ static void buildTabZelt(lv_obj_t *page) {
 }
 
 static void buildTabKlima(lv_obj_t *page) {
-    // 1. Header: Live legend + 24h/12h toggle (y=4..42)
-    s_lbl_klima_legend = lv_label_create(page);
-    lv_label_set_recolor(s_lbl_klima_legend, true);
-    lv_label_set_text(s_lbl_klima_legend, "#BBFF00 • T --°#  #5EEAD4 • R --%#  #AF81C2 • VPD --#");
-    lv_obj_set_style_text_font(s_lbl_klima_legend, &bw_font_14, 0);
-    lv_obj_set_pos(s_lbl_klima_legend, 10, 13);
+    // 1. Header: 3 Metric Switch Buttons (TEMP | RLF | VPD) + 24h/12h Toggle (y=4..42)
+    const char *mLabels[3] = {"TEMP", "RLF", "VPD"};
+    for (uint8_t i = 0; i < 3; ++i) {
+        s_btn_metric[i] = makeButton(
+            page, 7 + i * 104, 4, 98, 38,
+            mLabels[i], &bw_font_16,
+            (i == 0) ? cLime() : cCard(),
+            (i == 0) ? cBg() : cDim(),
+            (i == 0) ? cLime() : cBorder(),
+            1, 9
+        );
+        lv_obj_add_event_cb(s_btn_metric[i], onChartMetricSelect, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+    }
 
-    s_btn_24h = makeButton(page, 344, 4, 62, 34, "24h", &bw_font_16, cLime(), cBg(), cLime(), 1, 9);
+    s_btn_24h = makeButton(page, 329, 4, 68, 38, "24h", &bw_font_16, cText(), cBg(), cText(), 1, 9);
     lv_obj_add_event_cb(s_btn_24h, onChartSpanToggle, LV_EVENT_CLICKED, (void *)0);
 
-    s_btn_12h = makeButton(page, 412, 4, 60, 34, "12h", &bw_font_16, cCard(), cDim(), cBorder(), 1, 9);
+    s_btn_12h = makeButton(page, 403, 4, 70, 38, "12h", &bw_font_16, cCard(), cDim(), cBorder(), 1, 9);
     lv_obj_add_event_cb(s_btn_12h, onChartSpanToggle, LV_EVENT_CLICKED, (void *)1);
 
-    // 2. Chart Card containing native lv_chart + axis markers (y=44..272, h=228)
-    lv_obj_t *chartCard = makeCard(page, 7, 44, 466, 228, 12);
+    // 2. Chart Card with single-metric header, 5 Y-axis ticks, native lv_chart & 5 X-axis ticks (y=48..272, h=224)
+    lv_obj_t *chartCard = makeCard(page, 7, 48, 466, 224, 12);
+
+    s_lbl_chart_title = lv_label_create(chartCard);
+    lv_label_set_text(s_lbl_chart_title, "TEMP  -- °C");
+    lv_obj_set_style_text_font(s_lbl_chart_title, &bw_font_16, 0);
+    lv_obj_set_style_text_color(s_lbl_chart_title, cLime(), 0);
+    lv_obj_set_pos(s_lbl_chart_title, 12, 6);
+
+    s_lbl_chart_minmax = lv_label_create(chartCard);
+    lv_label_set_text(s_lbl_chart_minmax, "Min -- · Max --");
+    lv_obj_set_style_text_font(s_lbl_chart_minmax, &bw_font_14, 0);
+    lv_obj_set_style_text_color(s_lbl_chart_minmax, cDim(), 0);
+    lv_obj_align(s_lbl_chart_minmax, LV_ALIGN_TOP_RIGHT, -12, 7);
 
     s_chart = lv_chart_create(chartCard);
-    lv_obj_set_pos(s_chart, 36, 8);
-    lv_obj_set_size(s_chart, 394, 192);
+    lv_obj_set_pos(s_chart, 54, 32);
+    lv_obj_set_size(s_chart, 400, 162);
     lv_chart_set_type(s_chart, LV_CHART_TYPE_LINE);
     lv_chart_set_point_count(s_chart, 24);
-    lv_chart_set_div_line_count(s_chart, 5, 4);
-    lv_chart_set_range(s_chart, LV_CHART_AXIS_PRIMARY_Y, 0, 100);     // RLF (0..100%) & VPD (0..2.5 -> 0..100)
-    lv_chart_set_range(s_chart, LV_CHART_AXIS_SECONDARY_Y, 150, 350); // Temp (15.0..35.0 °C x10)
+    lv_chart_set_div_line_count(s_chart, 5, 5);
+    lv_chart_set_range(s_chart, LV_CHART_AXIS_PRIMARY_Y, 160, 320);
 
     lv_obj_set_style_bg_color(s_chart, cNightBand(), 0);
     lv_obj_set_style_bg_opa(s_chart, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(s_chart, cBorder(), 0);
     lv_obj_set_style_border_width(s_chart, 1, 0);
     lv_obj_set_style_radius(s_chart, 6, 0);
-    lv_obj_set_style_pad_all(s_chart, 4, 0);
+    lv_obj_set_style_pad_all(s_chart, 6, 0);
     lv_obj_set_style_line_color(s_chart, cBorder(), LV_PART_MAIN);
-    lv_obj_set_style_line_opa(s_chart, LV_OPA_50, LV_PART_MAIN);
+    lv_obj_set_style_line_opa(s_chart, LV_OPA_60, LV_PART_MAIN);
     lv_obj_set_style_line_width(s_chart, 3, LV_PART_ITEMS);
-    lv_obj_set_style_size(s_chart, 0, LV_PART_INDICATOR); // Clean crisp curves without bulky dots
+    lv_obj_set_style_size(s_chart, 6, LV_PART_INDICATOR);
     lv_obj_add_event_cb(s_chart, onChartDrawPartBegin, LV_EVENT_DRAW_PART_BEGIN, nullptr);
 
-    s_ser_temp = lv_chart_add_series(s_chart, cLime(), LV_CHART_AXIS_SECONDARY_Y);
-    s_ser_rh   = lv_chart_add_series(s_chart, cCyan(), LV_CHART_AXIS_PRIMARY_Y);
-    s_ser_vpd  = lv_chart_add_series(s_chart, cViolet(), LV_CHART_AXIS_PRIMARY_Y);
+    // Single active series (switched cleanly between TEMP / RLF / VPD)
+    s_ser_active = lv_chart_add_series(s_chart, cLime(), LV_CHART_AXIS_PRIMARY_Y);
 
-    // Left Y labels (Temp °C)
-    const char *yLeft[3] = {"35°", "25°", "15°"};
-    lv_coord_t yPos[3] = {8, 96, 184};
-    for (int i = 0; i < 3; ++i) {
-        lv_obj_t *l = lv_label_create(chartCard);
-        lv_label_set_text(l, yLeft[i]);
-        lv_obj_set_style_text_font(l, &bw_font_14, 0);
-        lv_obj_set_style_text_color(l, cLime(), 0);
-        lv_obj_set_pos(l, 4, yPos[i]);
+    // 5 Y-axis tick labels aligned to the 5 horizontal grid lines (y=39, 76, 113, 150, 186)
+    const lv_coord_t yTickPos[5] = {30, 67, 104, 141, 177};
+    const char *yInit[5] = {"32°", "28°", "24°", "20°", "16°"};
+    for (int i = 0; i < 5; ++i) {
+        s_lbl_chart_y[i] = lv_label_create(chartCard);
+        lv_label_set_text(s_lbl_chart_y[i], yInit[i]);
+        lv_obj_set_style_text_font(s_lbl_chart_y[i], &bw_font_14, 0);
+        lv_obj_set_style_text_color(s_lbl_chart_y[i], cText(), 0);
+        lv_obj_set_width(s_lbl_chart_y[i], 46);
+        lv_obj_set_style_text_align(s_lbl_chart_y[i], LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(s_lbl_chart_y[i], 4, yTickPos[i]);
     }
 
-    // Right Y labels (RLF %)
-    const char *yRight[3] = {"100", "50%", "0%"};
-    for (int i = 0; i < 3; ++i) {
-        lv_obj_t *l = lv_label_create(chartCard);
-        lv_label_set_text(l, yRight[i]);
-        lv_obj_set_style_text_font(l, &bw_font_14, 0);
-        lv_obj_set_style_text_color(l, cCyan(), 0);
-        lv_obj_set_pos(l, 434, yPos[i]);
-    }
-
-    // Bottom X labels
-    const lv_coord_t xPos[5] = {34, 128, 220, 314, 396};
+    // 5 X-axis time labels aligned under the 5 vertical grid lines (x=61, 157, 254, 350, 447)
+    const lv_coord_t xTickPos[5]   = {54, 131, 228, 324, 404};
+    const lv_coord_t xTickW[5]     = {50, 52,  52,  52,  50};
+    const lv_text_align_t xAln[5]  = {
+        LV_TEXT_ALIGN_LEFT, LV_TEXT_ALIGN_CENTER, LV_TEXT_ALIGN_CENTER,
+        LV_TEXT_ALIGN_CENTER, LV_TEXT_ALIGN_RIGHT
+    };
     const char *xInit[5] = {"-24h", "-18h", "-12h", "-6h", "Jetzt"};
     for (int i = 0; i < 5; ++i) {
         s_lbl_chart_x[i] = lv_label_create(chartCard);
         lv_label_set_text(s_lbl_chart_x[i], xInit[i]);
         lv_obj_set_style_text_font(s_lbl_chart_x[i], &bw_font_14, 0);
         lv_obj_set_style_text_color(s_lbl_chart_x[i], cDim(), 0);
-        lv_obj_set_pos(s_lbl_chart_x[i], xPos[i], 204);
+        lv_obj_set_width(s_lbl_chart_x[i], xTickW[i]);
+        lv_obj_set_style_text_align(s_lbl_chart_x[i], xAln[i], 0);
+        lv_obj_set_pos(s_lbl_chart_x[i], xTickPos[i], 198);
     }
 
     s_lbl_chart_empty = lv_label_create(chartCard);
     lv_label_set_text(s_lbl_chart_empty, "Warte auf 24h-Verlauf (HA)...");
     lv_obj_set_style_text_font(s_lbl_chart_empty, &bw_font_16, 0);
     lv_obj_set_style_text_color(s_lbl_chart_empty, cDim(), 0);
-    lv_obj_align(s_lbl_chart_empty, LV_ALIGN_CENTER, 0, -10);
+    lv_obj_align(s_lbl_chart_empty, LV_ALIGN_CENTER, 20, 4);
 
     // 3. Bottom Fan Cards: ABLUFT (%) & UMLUFT (%) (y=280..372, h=92)
     lv_obj_t *cardExh = makeCard(page, 7, 280, 228, 92, 12);
@@ -1375,8 +1419,26 @@ static void buildInfoModal(lv_obj_t *parent) {
 // =============================================================================
 // Data -> UI Refresh Functions
 // =============================================================================
+static void refreshChartHeader() {
+    char buf[48];
+    lv_color_t accent = metricColor(s_chart_metric);
+    lv_obj_set_style_text_color(s_lbl_chart_title, accent, 0);
+
+    if (s_chart_metric == 0) {
+        if (g_state.climate_valid) snprintf(buf, sizeof(buf), "TEMP  %.1f °C", g_state.temp_c);
+        else snprintf(buf, sizeof(buf), "TEMP  -- °C");
+    } else if (s_chart_metric == 1) {
+        if (g_state.climate_valid) snprintf(buf, sizeof(buf), "RLF  %.0f %%", g_state.humidity_pct);
+        else snprintf(buf, sizeof(buf), "RLF  -- %%");
+    } else {
+        if (g_state.climate_valid) snprintf(buf, sizeof(buf), "VPD  %.2f kPa", g_state.vpd_kpa);
+        else snprintf(buf, sizeof(buf), "VPD  -- kPa");
+    }
+    lv_label_set_text(s_lbl_chart_title, buf);
+}
+
 static void refreshClimate() {
-    char buf[96];
+    char buf[64];
 
     snprintf(buf, sizeof(buf), "BLÜTENWERK · W%u", g_state.grow_week);
     lv_label_set_text(s_lbl_week, buf);
@@ -1391,13 +1453,6 @@ static void refreshClimate() {
         snprintf(buf, sizeof(buf), "%.2f", g_state.vpd_kpa);
         lv_label_set_text(s_lbl_vpd, buf);
 
-        snprintf(
-            buf, sizeof(buf),
-            "#BBFF00 • T %.1f°#  #5EEAD4 • R %.0f%%#  #AF81C2 • VPD %.2f#",
-            g_state.temp_c, g_state.humidity_pct, g_state.vpd_kpa
-        );
-        lv_label_set_text(s_lbl_klima_legend, buf);
-
         snprintf(buf, sizeof(buf), "%u %%", g_state.exhaust_pct);
         lv_label_set_text(s_lbl_exhaust_val, buf);
         lv_bar_set_value(s_bar_exhaust, g_state.exhaust_pct, LV_ANIM_OFF);
@@ -1406,6 +1461,8 @@ static void refreshClimate() {
         lv_label_set_text(s_lbl_circ_val, buf);
         lv_bar_set_value(s_bar_circ, g_state.circ_pct, LV_ANIM_OFF);
     }
+
+    refreshChartHeader();
 
     // Day / Night phase badge
     if (g_state.is_day) {
@@ -1422,23 +1479,96 @@ static void refreshClimate() {
 static void refreshHistory() {
     uint8_t total = g_state.history.count;
     uint8_t span = s_chart_12h ? 12 : 24;
+    lv_color_t accent = metricColor(s_chart_metric);
 
+    refreshChartHeader();
+    lv_chart_set_series_color(s_chart, s_ser_active, accent);
+    lv_chart_set_point_count(s_chart, span);
+    s_band_count = span;
+
+    // Update X-axis labels
     const char *x24[5] = {"-24h", "-18h", "-12h", "-6h", "Jetzt"};
     const char *x12[5] = {"-12h", "-9h", "-6h", "-3h", "Jetzt"};
     for (int i = 0; i < 5; ++i) {
         lv_label_set_text(s_lbl_chart_x[i], s_chart_12h ? x12[i] : x24[i]);
     }
 
-    lv_chart_set_point_count(s_chart, span);
-    s_band_count = span;
+    // Determine visible slice & min/max for clean Y-axis scaling
+    uint8_t copyCount = (total > span) ? span : total;
+    uint8_t srcStart = (total > copyCount) ? (total - copyCount) : 0;
+    uint8_t dstStart = span - copyCount;
 
-    if (total == 0) {
+    float minV = 1e9f;
+    float maxV = -1e9f;
+    for (uint8_t k = 0; k < copyCount; ++k) {
+        uint8_t src = srcStart + k;
+        float v = (s_chart_metric == 0) ? g_state.history.temp[src]
+                : (s_chart_metric == 1) ? g_state.history.rh[src]
+                                        : g_state.history.vpd[src];
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+    }
+
+    // Configure Y-axis range and 5 clearly labeled Y-ticks for the active metric
+    lv_coord_t yMin = 0;
+    lv_coord_t yMax = 100;
+    char yBuf[16];
+    char mmBuf[48];
+
+    if (s_chart_metric == 0) {
+        // TEMP (°C x10): default 16..32°C (steps of 4°), widen to 10..42°C if needed
+        bool wide = (copyCount > 0) && (minV < 16.0f || maxV > 32.0f);
+        int lo = wide ? 10 : 16;
+        int hi = wide ? 42 : 32;
+        yMin = (lv_coord_t)(lo * 10);
+        yMax = (lv_coord_t)(hi * 10);
+        for (int i = 0; i < 5; ++i) {
+            int val = hi - ((hi - lo) * i) / 4;
+            snprintf(yBuf, sizeof(yBuf), "%d°", val);
+            lv_label_set_text(s_lbl_chart_y[i], yBuf);
+            lv_obj_set_style_text_color(s_lbl_chart_y[i], accent, 0);
+        }
+        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Min %.1f° · Max %.1f°", minV, maxV);
+        else snprintf(mmBuf, sizeof(mmBuf), "Min -- · Max --");
+    } else if (s_chart_metric == 1) {
+        // RLF (%): default 20..100% (steps of 20%), widen to 0..100% if needed
+        bool wide = (copyCount > 0) && (minV < 20.0f);
+        int lo = wide ? 0 : 20;
+        int hi = 100;
+        yMin = (lv_coord_t)lo;
+        yMax = (lv_coord_t)hi;
+        for (int i = 0; i < 5; ++i) {
+            int val = hi - ((hi - lo) * i) / 4;
+            snprintf(yBuf, sizeof(yBuf), "%d%%", val);
+            lv_label_set_text(s_lbl_chart_y[i], yBuf);
+            lv_obj_set_style_text_color(s_lbl_chart_y[i], accent, 0);
+        }
+        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Min %.0f%% · Max %.0f%%", minV, maxV);
+        else snprintf(mmBuf, sizeof(mmBuf), "Min -- · Max --");
+    } else {
+        // VPD (kPa x100): default 0.0..2.4 kPa (steps of 0.6), widen to 0.0..3.2 if needed
+        bool wide = (copyCount > 0) && (maxV > 2.4f);
+        int hiHund = wide ? 320 : 240;
+        yMin = 0;
+        yMax = (lv_coord_t)hiHund;
+        for (int i = 0; i < 5; ++i) {
+            float val = (float)(hiHund - (hiHund * i) / 4) / 100.0f;
+            snprintf(yBuf, sizeof(yBuf), "%.1f", val);
+            lv_label_set_text(s_lbl_chart_y[i], yBuf);
+            lv_obj_set_style_text_color(s_lbl_chart_y[i], accent, 0);
+        }
+        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Min %.2f · Max %.2f kPa", minV, maxV);
+        else snprintf(mmBuf, sizeof(mmBuf), "Min -- · Max --");
+    }
+
+    lv_label_set_text(s_lbl_chart_minmax, mmBuf);
+    lv_chart_set_range(s_chart, LV_CHART_AXIS_PRIMARY_Y, yMin, yMax);
+
+    if (copyCount == 0) {
         lv_obj_clear_flag(s_lbl_chart_empty, LV_OBJ_FLAG_HIDDEN);
         for (uint8_t i = 0; i < span; ++i) {
             s_band_day[i] = g_state.is_day ? 1 : 0;
-            lv_chart_set_value_by_id(s_chart, s_ser_temp, i, LV_CHART_POINT_NONE);
-            lv_chart_set_value_by_id(s_chart, s_ser_rh, i, LV_CHART_POINT_NONE);
-            lv_chart_set_value_by_id(s_chart, s_ser_vpd, i, LV_CHART_POINT_NONE);
+            lv_chart_set_value_by_id(s_chart, s_ser_active, i, LV_CHART_POINT_NONE);
         }
         lv_chart_refresh(s_chart);
         return;
@@ -1446,28 +1576,25 @@ static void refreshHistory() {
 
     lv_obj_add_flag(s_lbl_chart_empty, LV_OBJ_FLAG_HIDDEN);
 
-    // Right-align available history so newest point is always at the right ("Jetzt")
-    uint8_t copyCount = (total > span) ? span : total;
-    uint8_t srcStart = total - copyCount;
-    uint8_t dstStart = span - copyCount;
-
+    // Populate single active series (right-aligned to "Jetzt")
     for (uint8_t i = 0; i < span; ++i) {
         if (i < dstStart) {
             s_band_day[i] = g_state.history.day[srcStart];
-            lv_chart_set_value_by_id(s_chart, s_ser_temp, i, LV_CHART_POINT_NONE);
-            lv_chart_set_value_by_id(s_chart, s_ser_rh, i, LV_CHART_POINT_NONE);
-            lv_chart_set_value_by_id(s_chart, s_ser_vpd, i, LV_CHART_POINT_NONE);
+            lv_chart_set_value_by_id(s_chart, s_ser_active, i, LV_CHART_POINT_NONE);
         } else {
             uint8_t src = srcStart + (i - dstStart);
             s_band_day[i] = g_state.history.day[src];
 
-            int16_t tVal = (int16_t)constrain((int)roundf(g_state.history.temp[src] * 10.0f), 150, 350);
-            int16_t hVal = (int16_t)constrain((int)roundf(g_state.history.rh[src]), 0, 100);
-            int16_t vVal = (int16_t)constrain((int)roundf(g_state.history.vpd[src] * 40.0f), 0, 100);
-
-            lv_chart_set_value_by_id(s_chart, s_ser_temp, i, tVal);
-            lv_chart_set_value_by_id(s_chart, s_ser_rh, i, hVal);
-            lv_chart_set_value_by_id(s_chart, s_ser_vpd, i, vVal);
+            int32_t scaled = 0;
+            if (s_chart_metric == 0) {
+                scaled = (int32_t)roundf(g_state.history.temp[src] * 10.0f);
+            } else if (s_chart_metric == 1) {
+                scaled = (int32_t)roundf(g_state.history.rh[src]);
+            } else {
+                scaled = (int32_t)roundf(g_state.history.vpd[src] * 100.0f);
+            }
+            lv_coord_t pt = (lv_coord_t)constrain(scaled, (int32_t)yMin, (int32_t)yMax);
+            lv_chart_set_value_by_id(s_chart, s_ser_active, i, pt);
         }
     }
     lv_chart_refresh(s_chart);
