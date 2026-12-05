@@ -4,7 +4,7 @@
 // =============================================================================
 // Firmware Metadata
 // =============================================================================
-#define FW_VERSION        "1.0.2"
+#define FW_VERSION        "1.0.3"
 #define FW_NAME           "grow-panel-gemini"
 #define AP_SSID           "grow-panel-gemini"
 #define MDNS_HOSTNAME     "grow-panel-gemini"
@@ -85,13 +85,26 @@
 #define BW_HEX_CARD_ALT   0x095244  // Buttons / Pressed
 #define BW_HEX_BORDER     0x0E6353  // Dezente Trennlinien
 #define BW_HEX_LIME       0xBBFF00  // Hellgrün / Sorte A / Primär
-#define BW_HEX_VIOLET     0xAF81C2  // Violett / Sorte B / Drain
+#define BW_HEX_VIOLET     0xAF81C2  // Violett / Sorte B / Drain / Klima-Schlechtbereich
 #define BW_HEX_CYAN       0x5EEAD4  // RLF-Linie im Klimadiagramm
-#define BW_HEX_TEXT       0xF8F7F4  // Warmweiß Text
+#define BW_HEX_TEXT       0xF8F7F4  // Warmweiß Text / VPD-Linie
 #define BW_HEX_TEXT_DIM   0x9BB5AE  // Sekundärtext
 #define BW_HEX_WARN       0xFB923C  // Alarm / Salzstau / pH-Alarm / Kanister abgelaufen
-#define BW_HEX_DAY_BAND   0x0B5648  // Chart-Band 18h Lichtphase
-#define BW_HEX_NIGHT_BAND 0x021E19  // Chart-Band 6h Dunkelphase
+#define BW_HEX_DAY_BAND   0x0B5648  // Chart-Sollbereich (18h Lichtphase)
+#define BW_HEX_NIGHT_BAND 0x02211C  // Chart-Sollbereich (6h Dunkelphase)
+#define BW_HEX_BAD_DAY    0x542E66  // Chart-Schlechtbereich Lila (Lichtphase)
+#define BW_HEX_BAD_NIGHT  0x351C42  // Chart-Schlechtbereich Lila (Dunkelphase)
+
+// =============================================================================
+// Klima-Sollbereiche (Vegetation · 18h Licht / 6h Dunkel · LED · Kokos)
+// Skalen im KLIMA-Diagramm orientieren sich symmetrisch an diesen Zielkorridoren
+// =============================================================================
+#define CLIMATE_TEMP_GOOD_MIN  20.0f  // °C (< 20° = zu kalt)
+#define CLIMATE_TEMP_GOOD_MAX  28.0f  // °C (> 28° = zu warm)
+#define CLIMATE_RH_GOOD_MIN    50.0f  // %  (< 50% = zu trocken)
+#define CLIMATE_RH_GOOD_MAX    70.0f  // %  (> 70% = zu feucht)
+#define CLIMATE_VPD_GOOD_MIN   0.80f  // kPa (< 0.8 = zu tief)
+#define CLIMATE_VPD_GOOD_MAX   1.40f  // kPa (> 1.4 = zu hoch)
 
 // =============================================================================
 // Athena Pro Pulver-Dünger (nur Pulver — kein Flüssigdünger, kein Cleanse!)

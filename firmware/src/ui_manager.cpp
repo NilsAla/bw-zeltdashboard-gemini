@@ -30,6 +30,8 @@ static inline lv_color_t cDim()       { return lv_color_hex(BW_HEX_TEXT_DIM); }
 static inline lv_color_t cWarn()      { return lv_color_hex(BW_HEX_WARN); }
 static inline lv_color_t cDayBand()   { return lv_color_hex(BW_HEX_DAY_BAND); }
 static inline lv_color_t cNightBand() { return lv_color_hex(BW_HEX_NIGHT_BAND); }
+static inline lv_color_t cBadDay()    { return lv_color_hex(BW_HEX_BAD_DAY); }
+static inline lv_color_t cBadNight()  { return lv_color_hex(BW_HEX_BAD_NIGHT); }
 
 static void styleNoChrome(lv_obj_t *obj) {
     lv_obj_set_style_bg_opa(obj, LV_OPA_TRANSP, 0);
@@ -144,9 +146,13 @@ lv_obj_t *s_bar_exhaust = nullptr;
 lv_obj_t *s_lbl_circ_val = nullptr;
 lv_obj_t *s_bar_circ = nullptr;
 
-// Visible day/night flags for chart background bands
+// Visible day/night flags & active Y-scale / Soll thresholds for chart rendering
 uint8_t s_band_count = 0;
 uint8_t s_band_day[24] = {};
+lv_coord_t s_chart_y_min = 160;
+lv_coord_t s_chart_y_max = 320;
+lv_coord_t s_chart_good_min = 200;
+lv_coord_t s_chart_good_max = 280;
 
 // =============================================================================
 // Tab 3: DÜNGER
@@ -482,14 +488,31 @@ static void onPotModalOk(lv_event_t * /*e*/) {
 }
 
 // =============================================================================
-// Klima Chart Callbacks (Native Light/Dark Phase Background Bands)
+// Klima Chart Callbacks (Good/Bad Zones + Day/Night Bands + Point Highlights)
 // =============================================================================
+static lv_color_t metricColor(uint8_t metric) {
+    if (metric == 1) return cCyan();
+    if (metric == 2) return cText();
+    return cLime();
+}
+
 static void onChartDrawPartBegin(lv_event_t *e) {
     lv_obj_draw_part_dsc_t *dsc = lv_event_get_draw_part_dsc(e);
-    if (!dsc || dsc->part != LV_PART_MAIN || dsc->type != LV_CHART_DRAW_PART_DIV_LINE_INIT) {
+    if (!dsc) return;
+
+    // Highlight individual data points outside the Soll corridor in warm orange
+    if (dsc->part == LV_PART_ITEMS && dsc->type == LV_CHART_DRAW_PART_LINE_AND_POINT) {
+        if (dsc->rect_dsc && dsc->value != LV_CHART_POINT_NONE) {
+            bool outOfRange = (dsc->value < s_chart_good_min || dsc->value > s_chart_good_max);
+            dsc->rect_dsc->bg_color = outOfRange ? cWarn() : metricColor(s_chart_metric);
+        }
         return;
     }
-    if (s_band_count == 0) return;
+
+    if (dsc->part != LV_PART_MAIN || dsc->type != LV_CHART_DRAW_PART_DIV_LINE_INIT) {
+        return;
+    }
+    if (s_band_count == 0 || s_chart_y_max <= s_chart_y_min) return;
 
     lv_obj_t *chart = lv_event_get_target(e);
     lv_coord_t bw = lv_obj_get_style_border_width(chart, LV_PART_MAIN);
@@ -501,6 +524,18 @@ static void onChartDrawPartBegin(lv_event_t *e) {
 
     lv_coord_t x0 = chart->coords.x1 + padL;
     lv_coord_t y0 = chart->coords.y1 + padT;
+    lv_coord_t yEnd = y0 + h - 1;
+
+    // Compute exact pixel Y coordinates of Soll corridor matching lv_chart's own Y formula
+    int32_t spanY = (int32_t)s_chart_y_max - (int32_t)s_chart_y_min;
+    int32_t topOff = ((int32_t)(s_chart_good_max - s_chart_y_min) * h) / spanY;
+    int32_t botOff = ((int32_t)(s_chart_good_min - s_chart_y_min) * h) / spanY;
+    lv_coord_t yGoodTop = y0 + h - (lv_coord_t)topOff;
+    lv_coord_t yGoodBot = y0 + h - (lv_coord_t)botOff;
+    if (yGoodTop < y0) yGoodTop = y0;
+    if (yGoodTop > yEnd) yGoodTop = yEnd;
+    if (yGoodBot < yGoodTop) yGoodBot = yGoodTop;
+    if (yGoodBot > yEnd) yGoodBot = yEnd;
 
     lv_draw_rect_dsc_t band_dsc;
     lv_draw_rect_dsc_init(&band_dsc);
@@ -510,6 +545,7 @@ static void onChartDrawPartBegin(lv_event_t *e) {
 
     lv_draw_rect_dsc_t strip_dsc;
     lv_draw_rect_dsc_init(&strip_dsc);
+    strip_dsc.bg_color = cLime();
     strip_dsc.bg_opa = LV_OPA_70;
     strip_dsc.border_width = 0;
     strip_dsc.radius = 0;
@@ -520,26 +556,52 @@ static void onChartDrawPartBegin(lv_event_t *e) {
         if (bx2 < bx1) bx2 = bx1;
 
         bool isDaySlot = (s_band_day[i] != 0);
+
+        // 1. Upper bad zone (> Soll-Max) in Blütenwerk Lila
+        if (yGoodTop > y0) {
+            band_dsc.bg_color = isDaySlot ? cBadDay() : cBadNight();
+            lv_area_t topBad = {bx1, y0, bx2, (lv_coord_t)(yGoodTop - 1)};
+            lv_draw_rect(dsc->draw_ctx, &band_dsc, &topBad);
+        }
+
+        // 2. Center good/Soll zone (Soll-Min .. Soll-Max) in Blütenwerk Green
         band_dsc.bg_color = isDaySlot ? cDayBand() : cNightBand();
+        lv_area_t midGood = {bx1, yGoodTop, bx2, yGoodBot};
+        lv_draw_rect(dsc->draw_ctx, &band_dsc, &midGood);
 
-        lv_area_t a;
-        a.x1 = bx1;
-        a.x2 = bx2;
-        a.y1 = y0;
-        a.y2 = y0 + h - 1;
-        lv_draw_rect(dsc->draw_ctx, &band_dsc, &a);
+        // 3. Lower bad zone (< Soll-Min) in Blütenwerk Lila
+        if (yGoodBot < yEnd) {
+            band_dsc.bg_color = isDaySlot ? cBadDay() : cBadNight();
+            lv_area_t botBad = {bx1, (lv_coord_t)(yGoodBot + 1), bx2, yEnd};
+            lv_draw_rect(dsc->draw_ctx, &band_dsc, &botBad);
+        }
 
-        // Crisp 3px top indicator bar (lime = 18h Licht, violet = 6h Dunkel)
-        strip_dsc.bg_color = isDaySlot ? cLime() : cViolet();
-        lv_area_t topStrip = {bx1, y0, bx2, (lv_coord_t)(y0 + 2)};
-        lv_draw_rect(dsc->draw_ctx, &strip_dsc, &topStrip);
+        // Crisp 3px top lime bar marks 18h light phase without reusing purple
+        if (isDaySlot) {
+            lv_area_t topStrip = {bx1, y0, bx2, (lv_coord_t)(y0 + 2)};
+            lv_draw_rect(dsc->draw_ctx, &strip_dsc, &topStrip);
+        }
     }
-}
 
-static lv_color_t metricColor(uint8_t metric) {
-    if (metric == 1) return cCyan();
-    if (metric == 2) return cViolet();
-    return cLime();
+    // Dashed purple threshold lines marking exact Soll-Max and Soll-Min boundaries
+    lv_draw_line_dsc_t lim_dsc;
+    lv_draw_line_dsc_init(&lim_dsc);
+    lim_dsc.color = cViolet();
+    lim_dsc.width = 2;
+    lim_dsc.opa = LV_OPA_90;
+    lim_dsc.dash_width = 6;
+    lim_dsc.dash_gap = 4;
+
+    if (yGoodTop > y0 && yGoodTop < yEnd) {
+        lv_point_t p1 = {x0, yGoodTop};
+        lv_point_t p2 = {(lv_coord_t)(x0 + w - 1), yGoodTop};
+        lv_draw_line(dsc->draw_ctx, &lim_dsc, &p1, &p2);
+    }
+    if (yGoodBot > y0 && yGoodBot < yEnd) {
+        lv_point_t p1 = {x0, yGoodBot};
+        lv_point_t p2 = {(lv_coord_t)(x0 + w - 1), yGoodBot};
+        lv_draw_line(dsc->draw_ctx, &lim_dsc, &p1, &p2);
+    }
 }
 
 static void updateMetricButtons() {
@@ -566,13 +628,15 @@ static void onChartSpanToggle(lv_event_t *e) {
     bool use12h = ((uintptr_t)lv_event_get_user_data(e) != 0);
     s_chart_12h = use12h;
 
-    lv_obj_set_style_bg_color(s_btn_24h, use12h ? cCard() : cText(), 0);
+    lv_obj_set_style_bg_color(s_btn_24h, use12h ? cCard() : cCardAlt(), 0);
     lv_obj_set_style_border_color(s_btn_24h, use12h ? cBorder() : cText(), 0);
-    lv_obj_set_style_text_color(lv_obj_get_child(s_btn_24h, 0), use12h ? cDim() : cBg(), 0);
+    lv_obj_set_style_border_width(s_btn_24h, use12h ? 1 : 2, 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(s_btn_24h, 0), use12h ? cDim() : cText(), 0);
 
-    lv_obj_set_style_bg_color(s_btn_12h, use12h ? cText() : cCard(), 0);
+    lv_obj_set_style_bg_color(s_btn_12h, use12h ? cCardAlt() : cCard(), 0);
     lv_obj_set_style_border_color(s_btn_12h, use12h ? cText() : cBorder(), 0);
-    lv_obj_set_style_text_color(lv_obj_get_child(s_btn_12h, 0), use12h ? cBg() : cDim(), 0);
+    lv_obj_set_style_border_width(s_btn_12h, use12h ? 2 : 1, 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(s_btn_12h, 0), use12h ? cText() : cDim(), 0);
 
     g_state.dirty_history = true;
 }
@@ -852,7 +916,7 @@ static void buildTabKlima(lv_obj_t *page) {
         lv_obj_add_event_cb(s_btn_metric[i], onChartMetricSelect, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
     }
 
-    s_btn_24h = makeButton(page, 329, 4, 68, 38, "24h", &bw_font_16, cText(), cBg(), cText(), 1, 9);
+    s_btn_24h = makeButton(page, 329, 4, 68, 38, "24h", &bw_font_16, cCardAlt(), cText(), cText(), 2, 9);
     lv_obj_add_event_cb(s_btn_24h, onChartSpanToggle, LV_EVENT_CLICKED, (void *)0);
 
     s_btn_12h = makeButton(page, 403, 4, 70, 38, "12h", &bw_font_16, cCard(), cDim(), cBorder(), 1, 9);
@@ -868,7 +932,7 @@ static void buildTabKlima(lv_obj_t *page) {
     lv_obj_set_pos(s_lbl_chart_title, 12, 6);
 
     s_lbl_chart_minmax = lv_label_create(chartCard);
-    lv_label_set_text(s_lbl_chart_minmax, "Min -- · Max --");
+    lv_label_set_text(s_lbl_chart_minmax, "Soll 20–28°");
     lv_obj_set_style_text_font(s_lbl_chart_minmax, &bw_font_14, 0);
     lv_obj_set_style_text_color(s_lbl_chart_minmax, cDim(), 0);
     lv_obj_align(s_lbl_chart_minmax, LV_ALIGN_TOP_RIGHT, -12, 7);
@@ -1420,20 +1484,55 @@ static void buildInfoModal(lv_obj_t *parent) {
 // Data -> UI Refresh Functions
 // =============================================================================
 static void refreshChartHeader() {
-    char buf[48];
+    char buf[64];
     lv_color_t accent = metricColor(s_chart_metric);
-    lv_obj_set_style_text_color(s_lbl_chart_title, accent, 0);
+    bool isBad = false;
 
     if (s_chart_metric == 0) {
-        if (g_state.climate_valid) snprintf(buf, sizeof(buf), "TEMP  %.1f °C", g_state.temp_c);
-        else snprintf(buf, sizeof(buf), "TEMP  -- °C");
+        if (g_state.climate_valid) {
+            if (g_state.temp_c > CLIMATE_TEMP_GOOD_MAX) {
+                isBad = true;
+                snprintf(buf, sizeof(buf), "TEMP  %.1f °C  ZU WARM", g_state.temp_c);
+            } else if (g_state.temp_c < CLIMATE_TEMP_GOOD_MIN) {
+                isBad = true;
+                snprintf(buf, sizeof(buf), "TEMP  %.1f °C  ZU KALT", g_state.temp_c);
+            } else {
+                snprintf(buf, sizeof(buf), "TEMP  %.1f °C", g_state.temp_c);
+            }
+        } else {
+            snprintf(buf, sizeof(buf), "TEMP  -- °C");
+        }
     } else if (s_chart_metric == 1) {
-        if (g_state.climate_valid) snprintf(buf, sizeof(buf), "RLF  %.0f %%", g_state.humidity_pct);
-        else snprintf(buf, sizeof(buf), "RLF  -- %%");
+        if (g_state.climate_valid) {
+            if (g_state.humidity_pct > CLIMATE_RH_GOOD_MAX) {
+                isBad = true;
+                snprintf(buf, sizeof(buf), "RLF  %.0f %%  ZU FEUCHT", g_state.humidity_pct);
+            } else if (g_state.humidity_pct < CLIMATE_RH_GOOD_MIN) {
+                isBad = true;
+                snprintf(buf, sizeof(buf), "RLF  %.0f %%  ZU TROCKEN", g_state.humidity_pct);
+            } else {
+                snprintf(buf, sizeof(buf), "RLF  %.0f %%", g_state.humidity_pct);
+            }
+        } else {
+            snprintf(buf, sizeof(buf), "RLF  -- %%");
+        }
     } else {
-        if (g_state.climate_valid) snprintf(buf, sizeof(buf), "VPD  %.2f kPa", g_state.vpd_kpa);
-        else snprintf(buf, sizeof(buf), "VPD  -- kPa");
+        if (g_state.climate_valid) {
+            if (g_state.vpd_kpa > CLIMATE_VPD_GOOD_MAX) {
+                isBad = true;
+                snprintf(buf, sizeof(buf), "VPD  %.2f kPa  ZU HOCH", g_state.vpd_kpa);
+            } else if (g_state.vpd_kpa < CLIMATE_VPD_GOOD_MIN) {
+                isBad = true;
+                snprintf(buf, sizeof(buf), "VPD  %.2f kPa  ZU TIEF", g_state.vpd_kpa);
+            } else {
+                snprintf(buf, sizeof(buf), "VPD  %.2f kPa", g_state.vpd_kpa);
+            }
+        } else {
+            snprintf(buf, sizeof(buf), "VPD  -- kPa");
+        }
     }
+
+    lv_obj_set_style_text_color(s_lbl_chart_title, isBad ? cViolet() : accent, 0);
     lv_label_set_text(s_lbl_chart_title, buf);
 }
 
@@ -1493,7 +1592,7 @@ static void refreshHistory() {
         lv_label_set_text(s_lbl_chart_x[i], s_chart_12h ? x12[i] : x24[i]);
     }
 
-    // Determine visible slice & min/max for clean Y-axis scaling
+    // Determine visible slice & min/max for Soll-oriented Y-axis scaling
     uint8_t copyCount = (total > span) ? span : total;
     uint8_t srcStart = (total > copyCount) ? (total - copyCount) : 0;
     uint8_t dstStart = span - copyCount;
@@ -1509,57 +1608,93 @@ static void refreshHistory() {
         if (v > maxV) maxV = v;
     }
 
-    // Configure Y-axis range and 5 clearly labeled Y-ticks for the active metric
+    // Configure Y-axis range & Soll thresholds so the good zone sits centered (middle 50% by default)
     lv_coord_t yMin = 0;
     lv_coord_t yMax = 100;
+    lv_coord_t goodMin = 0;
+    lv_coord_t goodMax = 100;
     char yBuf[16];
-    char mmBuf[48];
+    char mmBuf[56];
 
     if (s_chart_metric == 0) {
-        // TEMP (°C x10): default 16..32°C (steps of 4°), widen to 10..42°C if needed
-        bool wide = (copyCount > 0) && (minV < 16.0f || maxV > 32.0f);
-        int lo = wide ? 10 : 16;
-        int hi = wide ? 42 : 32;
+        // TEMP (°C x10): Soll 20–28°C | default 16..32° (steps 4°), widen 12..36° or 8..40°
+        goodMin = (lv_coord_t)roundf(CLIMATE_TEMP_GOOD_MIN * 10.0f);
+        goodMax = (lv_coord_t)roundf(CLIMATE_TEMP_GOOD_MAX * 10.0f);
+        int lo = 16;
+        int hi = 32;
+        if (copyCount > 0 && (minV < 12.0f || maxV > 36.0f)) {
+            lo = 8;
+            hi = 40;
+        } else if (copyCount > 0 && (minV < 16.0f || maxV > 32.0f)) {
+            lo = 12;
+            hi = 36;
+        }
         yMin = (lv_coord_t)(lo * 10);
         yMax = (lv_coord_t)(hi * 10);
         for (int i = 0; i < 5; ++i) {
             int val = hi - ((hi - lo) * i) / 4;
+            lv_coord_t tickScaled = (lv_coord_t)(val * 10);
+            bool tickBad = (tickScaled < goodMin || tickScaled > goodMax);
             snprintf(yBuf, sizeof(yBuf), "%d°", val);
             lv_label_set_text(s_lbl_chart_y[i], yBuf);
-            lv_obj_set_style_text_color(s_lbl_chart_y[i], accent, 0);
+            lv_obj_set_style_text_color(s_lbl_chart_y[i], tickBad ? cViolet() : cText(), 0);
         }
-        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Min %.1f° · Max %.1f°", minV, maxV);
-        else snprintf(mmBuf, sizeof(mmBuf), "Min -- · Max --");
+        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Soll 20–28° · %.1f–%.1f°", minV, maxV);
+        else snprintf(mmBuf, sizeof(mmBuf), "Soll 20–28°");
     } else if (s_chart_metric == 1) {
-        // RLF (%): default 20..100% (steps of 20%), widen to 0..100% if needed
-        bool wide = (copyCount > 0) && (minV < 20.0f);
-        int lo = wide ? 0 : 20;
-        int hi = 100;
+        // RLF (%): Soll 50–70% | default 40..80% (steps 10%), widen 20..100% or 0..100%
+        goodMin = (lv_coord_t)roundf(CLIMATE_RH_GOOD_MIN);
+        goodMax = (lv_coord_t)roundf(CLIMATE_RH_GOOD_MAX);
+        int lo = 40;
+        int hi = 80;
+        if (copyCount > 0 && minV < 20.0f) {
+            lo = 0;
+            hi = 100;
+        } else if (copyCount > 0 && (minV < 40.0f || maxV > 80.0f)) {
+            lo = 20;
+            hi = 100;
+        }
         yMin = (lv_coord_t)lo;
         yMax = (lv_coord_t)hi;
         for (int i = 0; i < 5; ++i) {
             int val = hi - ((hi - lo) * i) / 4;
+            bool tickBad = (val < goodMin || val > goodMax);
             snprintf(yBuf, sizeof(yBuf), "%d%%", val);
             lv_label_set_text(s_lbl_chart_y[i], yBuf);
-            lv_obj_set_style_text_color(s_lbl_chart_y[i], accent, 0);
+            lv_obj_set_style_text_color(s_lbl_chart_y[i], tickBad ? cViolet() : cText(), 0);
         }
-        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Min %.0f%% · Max %.0f%%", minV, maxV);
-        else snprintf(mmBuf, sizeof(mmBuf), "Min -- · Max --");
+        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Soll 50–70%% · %.0f–%.0f%%", minV, maxV);
+        else snprintf(mmBuf, sizeof(mmBuf), "Soll 50–70%%");
     } else {
-        // VPD (kPa x100): default 0.0..2.4 kPa (steps of 0.6), widen to 0.0..3.2 if needed
-        bool wide = (copyCount > 0) && (maxV > 2.4f);
-        int hiHund = wide ? 320 : 240;
-        yMin = 0;
+        // VPD (kPa x100): Soll 0.8–1.4 kPa | default 0.5..1.7 (steps 0.3), widen 0.0..2.4 or 0.0..3.2
+        goodMin = (lv_coord_t)roundf(CLIMATE_VPD_GOOD_MIN * 100.0f);
+        goodMax = (lv_coord_t)roundf(CLIMATE_VPD_GOOD_MAX * 100.0f);
+        int loHund = 50;
+        int hiHund = 170;
+        if (copyCount > 0 && maxV > 2.40f) {
+            loHund = 0;
+            hiHund = 320;
+        } else if (copyCount > 0 && (minV < 0.50f || maxV > 1.70f)) {
+            loHund = 0;
+            hiHund = 240;
+        }
+        yMin = (lv_coord_t)loHund;
         yMax = (lv_coord_t)hiHund;
         for (int i = 0; i < 5; ++i) {
-            float val = (float)(hiHund - (hiHund * i) / 4) / 100.0f;
-            snprintf(yBuf, sizeof(yBuf), "%.1f", val);
+            int tickHund = hiHund - ((hiHund - loHund) * i) / 4;
+            bool tickBad = (tickHund < goodMin || tickHund > goodMax);
+            snprintf(yBuf, sizeof(yBuf), "%.1f", (float)tickHund / 100.0f);
             lv_label_set_text(s_lbl_chart_y[i], yBuf);
-            lv_obj_set_style_text_color(s_lbl_chart_y[i], accent, 0);
+            lv_obj_set_style_text_color(s_lbl_chart_y[i], tickBad ? cViolet() : cText(), 0);
         }
-        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Min %.2f · Max %.2f kPa", minV, maxV);
-        else snprintf(mmBuf, sizeof(mmBuf), "Min -- · Max --");
+        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Soll 0.8–1.4 · %.2f–%.2f", minV, maxV);
+        else snprintf(mmBuf, sizeof(mmBuf), "Soll 0.8–1.4 kPa");
     }
+
+    s_chart_y_min = yMin;
+    s_chart_y_max = yMax;
+    s_chart_good_min = goodMin;
+    s_chart_good_max = goodMax;
 
     lv_label_set_text(s_lbl_chart_minmax, mmBuf);
     lv_chart_set_range(s_chart, LV_CHART_AXIS_PRIMARY_Y, yMin, yMax);
