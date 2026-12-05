@@ -122,6 +122,7 @@ struct PotTileWidgets {
     lv_obj_t *lbl_id;
     lv_obj_t *lbl_badge;
     lv_obj_t *lbl_ec;
+    lv_obj_t *lbl_unit;
     lv_obj_t *lbl_date;
 };
 PotTileWidgets s_pot_tiles[6];
@@ -877,27 +878,50 @@ static void buildTabZelt(lv_obj_t *page) {
         lv_label_set_text(lblId, idTxt);
         lv_obj_set_style_text_font(lblId, &bw_font_16, 0);
         lv_obj_set_style_text_color(lblId, strainCol, 0);
-        lv_obj_align(lblId, LV_ALIGN_TOP_LEFT, 9, 6);
+        lv_obj_align(lblId, LV_ALIGN_TOP_LEFT, 8, 4);
 
         lv_obj_t *lblBadge = lv_label_create(tile);
-        lv_label_set_text(lblBadge, "EC");
+        lv_label_set_text(lblBadge, "");
         lv_obj_set_style_text_font(lblBadge, &bw_font_14, 0);
         lv_obj_set_style_text_color(lblBadge, cDim(), 0);
-        lv_obj_align(lblBadge, LV_ALIGN_TOP_RIGHT, -9, 7);
+        lv_obj_align(lblBadge, LV_ALIGN_TOP_RIGHT, -8, 5);
 
-        lv_obj_t *lblEc = lv_label_create(tile);
+        // Typographic sub-label above Drain EC value
+        lv_obj_t *lblDrainCap = lv_label_create(tile);
+        lv_label_set_text(lblDrainCap, "DRAIN EC");
+        lv_obj_set_style_text_font(lblDrainCap, &bw_font_14, 0);
+        lv_obj_set_style_text_color(lblDrainCap, cDim(), 0);
+        lv_obj_align(lblDrainCap, LV_ALIGN_TOP_MID, 0, 25);
+
+        // Centered flex row for big EC value + baseline-aligned "mS" unit (transparent to touch)
+        lv_obj_t *ecRow = lv_obj_create(tile);
+        styleNoChrome(ecRow);
+        lv_obj_clear_flag(ecRow, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(ecRow, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(ecRow, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(ecRow, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(ecRow, 4, 0);
+        lv_obj_align(ecRow, LV_ALIGN_TOP_MID, 0, 44);
+
+        lv_obj_t *lblEc = lv_label_create(ecRow);
         lv_label_set_text(lblEc, "--");
-        lv_obj_set_style_text_font(lblEc, &bw_font_36, 0);
+        lv_obj_set_style_text_font(lblEc, &bw_font_28, 0);
         lv_obj_set_style_text_color(lblEc, cText(), 0);
-        lv_obj_align(lblEc, LV_ALIGN_CENTER, 0, 2);
+
+        lv_obj_t *lblUnit = lv_label_create(ecRow);
+        lv_label_set_text(lblUnit, "mS");
+        lv_obj_set_style_text_font(lblUnit, &bw_font_14, 0);
+        lv_obj_set_style_text_color(lblUnit, cDim(), 0);
+        lv_obj_set_style_pad_bottom(lblUnit, 3, 0); // Match bw_font_28 baseline (7 - 4 = 3px)
+        lv_obj_add_flag(lblUnit, LV_OBJ_FLAG_HIDDEN);
 
         lv_obj_t *lblDate = lv_label_create(tile);
-        lv_label_set_text(lblDate, "—");
+        lv_label_set_text(lblDate, "Geg.: —");
         lv_obj_set_style_text_font(lblDate, &bw_font_14, 0);
         lv_obj_set_style_text_color(lblDate, cDim(), 0);
-        lv_obj_align(lblDate, LV_ALIGN_BOTTOM_MID, 0, -6);
+        lv_obj_align(lblDate, LV_ALIGN_BOTTOM_MID, 0, -5);
 
-        s_pot_tiles[i] = {tile, lblId, lblBadge, lblEc, lblDate};
+        s_pot_tiles[i] = {tile, lblId, lblBadge, lblEc, lblUnit, lblDate};
     }
 }
 
@@ -1763,6 +1787,8 @@ static void refreshPots() {
             snprintf(buf, sizeof(buf), "%.1f", p.drain_ec);
             lv_label_set_text(w.lbl_ec, buf);
             lv_obj_set_style_text_color(w.lbl_ec, saltAlarm ? cWarn() : cText(), 0);
+            lv_obj_set_style_text_color(w.lbl_unit, saltAlarm ? cWarn() : cDim(), 0);
+            lv_obj_clear_flag(w.lbl_unit, LV_OBJ_FLAG_HIDDEN);
 
             if (saltAlarm) {
                 lv_label_set_text(w.lbl_badge, "SALZ!");
@@ -1779,15 +1805,20 @@ static void refreshPots() {
         } else {
             lv_label_set_text(w.lbl_ec, "--");
             lv_obj_set_style_text_color(w.lbl_ec, cDim(), 0);
-            lv_label_set_text(w.lbl_badge, "EC");
-            lv_obj_set_style_text_color(w.lbl_badge, cDim(), 0);
+            lv_obj_add_flag(w.lbl_unit, LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(w.lbl_badge, "");
         }
 
         if (p.water_date[0]) {
-            lv_label_set_text(w.lbl_date, p.water_date);
-            lv_obj_set_style_text_color(w.lbl_date, cText(), 0);
+            if (p.water_ml > 0) {
+                snprintf(buf, sizeof(buf), "%s · %uml", p.water_date, (unsigned)p.water_ml);
+            } else {
+                snprintf(buf, sizeof(buf), "Geg.: %s", p.water_date);
+            }
+            lv_label_set_text(w.lbl_date, buf);
+            lv_obj_set_style_text_color(w.lbl_date, cCyan(), 0);
         } else {
-            lv_label_set_text(w.lbl_date, "—");
+            lv_label_set_text(w.lbl_date, "Geg.: —");
             lv_obj_set_style_text_color(w.lbl_date, cDim(), 0);
         }
     }
