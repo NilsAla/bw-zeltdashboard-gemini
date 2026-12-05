@@ -14,7 +14,7 @@ void setup() {
     delay(150);
     Serial.println();
     Serial.println("===================================================");
-    Serial.println("  Blütenwerk Münster e.V. — Growzelt-Touchpanel");
+    Serial.println("  Blütenwerk Münster e.V. — " FW_NAME);
     Serial.printf("  Firmware v%s | Guition ESP32-S3-4848S040\n", FW_VERSION);
     Serial.printf("  Flash: %u MB | OPI PSRAM: %u KB | Heap: %u KB\n",
                   ESP.getFlashChipSize() / (1024 * 1024),

@@ -167,7 +167,7 @@ static void attemptConnect() {
     if (!g_state.wifi_connected || g_net_cfg.mqtt_host[0] == '\0') return;
 
     s_mqtt.setServer(g_net_cfg.mqtt_host, g_net_cfg.mqtt_port ? g_net_cfg.mqtt_port : 1883);
-    String clientId = "bw-growpanel-" + String((uint32_t)(ESP.getEfuseMac() & 0xFFFFFF), HEX);
+    String clientId = "grow-panel-gemini-" + String((uint32_t)(ESP.getEfuseMac() & 0xFFFFFF), HEX);
     String lwtTopic = makeTopic("panel/status");
 
     bool ok = false;

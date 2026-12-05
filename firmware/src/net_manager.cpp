@@ -89,15 +89,15 @@ static void handleRoot() {
     html.reserve(6400);
     html += F("<!doctype html><html lang='de'><head><meta charset='utf-8'>"
               "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-              "<title>Blütenwerk Growzelt-Panel</title>"
+              "<title>" FW_NAME " · Blütenwerk</title>"
               "<link rel='icon' href='");
     html += BW_LOGO_DATA_URI;
     html += F("'>");
     html += buildPortalCss();
     html += F("</head><body><div class='wrap'><div class='hdr'><img src='");
     html += BW_LOGO_DATA_URI;
-    html += F("' alt='Blütenwerk'><div><h1>BLÜTENWERK PANEL</h1>"
-              "<p>Growzelt-Touchpanel · FW v" FW_VERSION " · " MDNS_HOSTNAME ".local</p></div></div>"
+    html += F("' alt='Blütenwerk'><div><h1>" FW_NAME "</h1>"
+              "<p>Blütenwerk Münster e.V. · FW v" FW_VERSION " · " MDNS_HOSTNAME ".local</p></div></div>"
               "<div class='nav'><a class='act' href='/'>Setup</a><a href='/ota'>Firmware OTA</a></div>");
 
     html += F("<div class='card'><h2>Status</h2><div class='meta'>");
@@ -204,19 +204,19 @@ static void handleOtaPage() {
     html.reserve(5200);
     html += F("<!doctype html><html lang='de'><head><meta charset='utf-8'>"
               "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-              "<title>Blütenwerk OTA Update</title>"
+              "<title>" FW_NAME " · OTA Update</title>"
               "<link rel='icon' href='");
     html += BW_LOGO_DATA_URI;
     html += F("'>");
     html += buildPortalCss();
     html += F("</head><body><div class='wrap'><div class='hdr'><img src='");
     html += BW_LOGO_DATA_URI;
-    html += F("' alt='Blütenwerk'><div><h1>FIRMWARE OTA</h1>"
+    html += F("' alt='Blütenwerk'><div><h1>" FW_NAME " · OTA</h1>"
               "<p>Aktuelle Version: v" FW_VERSION " · Guition ESP32-S3-4848S040</p></div></div>"
               "<div class='nav'><a href='/'>Setup</a><a class='act' href='/ota'>Firmware OTA</a></div>"
-              "<div class='card'><h2>firmware.bin hochladen</h2>"
+              "<div class='card'><h2>OTA-Firmware (.bin) hochladen</h2>"
               "<p style='font-size:.84rem;color:#9BB5AE;margin-bottom:12px'>"
-              "Für Browser-OTA bitte <b>firmware.bin</b> auswählen (nicht factory.bin).</p>"
+              "Für Browser-OTA bitte <b>" FW_NAME "-firmware.bin</b> auswählen (nicht factory.bin).</p>"
               "<input type='file' id='fw' accept='.bin'>"
               "<button id='btn' onclick='upload()'>Update starten</button>"
               "<div class='prog'><div class='bar' id='bar'></div></div>"
@@ -224,7 +224,7 @@ static void handleOtaPage() {
               "<script>"
               "function upload(){"
               "const f=document.getElementById('fw').files[0];"
-              "if(!f){alert('Bitte firmware.bin auswählen');return;}"
+              "if(!f){alert('Bitte " FW_NAME "-firmware.bin auswählen');return;}"
               "const btn=document.getElementById('btn'),bar=document.getElementById('bar'),msg=document.getElementById('msg');"
               "btn.disabled=true;msg.textContent='Übertrage Firmware...';"
               "const fd=new FormData();fd.append('update',f,f.name);"
@@ -294,6 +294,7 @@ static void handleOtaDone() {
 
 static void handleApiStatus() {
     String json = "{";
+    json += "\"name\":\"" FW_NAME "\",";
     json += "\"fw\":\"" FW_VERSION "\",";
     json += "\"wifi\":" + String(g_state.wifi_connected ? "true" : "false") + ",";
     json += "\"ap\":" + String(g_state.ap_mode ? "true" : "false") + ",";

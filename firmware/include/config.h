@@ -4,10 +4,10 @@
 // =============================================================================
 // Firmware Metadata
 // =============================================================================
-#define FW_VERSION        "1.0.0"
-#define FW_NAME           "Blütenwerk Growzelt-Panel"
-#define AP_SSID           "Bluetenwerk-Panel"
-#define MDNS_HOSTNAME     "grow-panel"
+#define FW_VERSION        "1.0.1"
+#define FW_NAME           "grow-panel-gemini"
+#define AP_SSID           "grow-panel-gemini"
+#define MDNS_HOSTNAME     "grow-panel-gemini"
 
 // =============================================================================
 // Hardware Pinout — Guition ESP32-S3-4848S040 (480x480 IPS, ST7701S + GT911)

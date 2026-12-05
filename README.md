@@ -21,7 +21,7 @@ Pfeilschnelle, cleane C++-Firmware (**PlatformIO · LVGL 8.3 · Arduino_GFX · M
      - **`Woche 4+`** (`Mix C`: Core `0,555 g/L`, Grow `0,925 g/L` · Ziel-EC `1,9`, Standard-Start)
      - Basis Leitungswasser EC `0,5` · Kokos/Perlite · **Ziel-pH immer `5,8`**
      - **`+1L / +2L / +5L`** + Reset `0`, **PRO CORE (g) · PRO GROW (g) · ZIEL-pH (5,8)**, **Kanister 72h-Countdown** (**`ANGESETZT`** / **`WEGGEKIPPT`**) sowie **pH-Stift (14d)** & **EC-Stift (30d)** Kalibrier-Countdowns.
-- **Web-Setup, Browser-OTA & mDNS:** Fallback-AP **`Bluetenwerk-Panel`** (`192.168.4.1`), NVS-Speicherung für WLAN & Mosquitto MQTT, Browser-OTA unter **`http://grow-panel.local/ota`**.
+- **Web-Setup, Browser-OTA & mDNS:** Fallback-AP **`grow-panel-gemini`** (`192.168.4.1`), NVS-Speicherung für WLAN & Mosquitto MQTT, Browser-OTA unter **`http://grow-panel-gemini.local/ota`**.
 
 ---
 
@@ -33,20 +33,20 @@ cd firmware
 pio run
 ```
 Erzeugt automatisch:
-- `firmware/.pio/build/guition_esp32s3_4848s040/firmware.bin` → für **Browser-OTA** (`/ota`)
-- `firmware/.pio/build/guition_esp32s3_4848s040/factory.bin` → **Merged Image** (Bootloader + Partitionen + `boot_app0` + App) für **USB-Erstflash**
+- `firmware/.pio/build/guition_esp32s3_4848s040/grow-panel-gemini-firmware.bin` → für **Browser-OTA** (`/ota`)
+- `firmware/.pio/build/guition_esp32s3_4848s040/grow-panel-gemini-factory.bin` → **Merged Image** (Bootloader + Partitionen + `boot_app0` + App) für **USB-Erstflash**
 
-### USB-Erstflash (`factory.bin`)
-- **Web-Flasher (Chrome/Edge):** z. B. [Adafruit ESPTool](https://adafruit.github.io/Adafruit_WebSerial_ESPTool/) öffnen, Baud `460800`, Offset **`0x0`**, `factory.bin` flashen (Daten-USB-Kabel nutzen; bei CH340 bevorzugt USB-A auf USB-C, nicht 921600 Baud).
+### USB-Erstflash (`grow-panel-gemini-factory.bin`)
+- **Web-Flasher (Chrome/Edge):** z. B. [Adafruit ESPTool](https://adafruit.github.io/Adafruit_WebSerial_ESPTool/) öffnen, Baud `460800`, Offset **`0x0`**, `grow-panel-gemini-factory.bin` flashen (Daten-USB-Kabel nutzen; bei CH340 bevorzugt USB-A auf USB-C, nicht 921600 Baud).
 - **CLI (`esptool.py`):**
   ```bash
-  esptool.py --chip esp32s3 --baud 460800 write_flash 0x0 factory.bin
+  esptool.py --chip esp32s3 --baud 460800 write_flash 0x0 grow-panel-gemini-factory.bin
   ```
 
 ### Ersteinrichtung & OTA
-1. Nach dem Erstflash öffnet das Panel das WLAN **`Bluetenwerk-Panel`** (offen, Captive Portal unter `http://192.168.4.1/`).
+1. Nach dem Erstflash öffnet das Panel das WLAN **`grow-panel-gemini`** (offen, Captive Portal unter `http://192.168.4.1/`).
 2. WLAN-Daten & Mosquitto MQTT-Broker eintragen → **Speichern & Neustarten**.
-3. Danach ist das Panel im LAN unter **`http://grow-panel.local/`** und Browser-OTA unter **`http://grow-panel.local/ota`** erreichbar (IP & Setup-AP-Button auch jederzeit per Tipp auf das Blütenwerk-Logo oben links abrufbar). Während eines OTA-Updates schaltet das Backlight kurz auf 0 %, um RGB-DMA-Flackern beim Flash-Schreiben zu vermeiden.
+3. Danach ist das Panel im LAN unter **`http://grow-panel-gemini.local/`** und Browser-OTA unter **`http://grow-panel-gemini.local/ota`** erreichbar (IP & Setup-AP-Button auch jederzeit per Tipp auf das Blütenwerk-Logo oben links abrufbar). Während eines OTA-Updates schaltet das Backlight kurz auf 0 %, um RGB-DMA-Flackern beim Flash-Schreiben zu vermeiden.
 
 ---
 

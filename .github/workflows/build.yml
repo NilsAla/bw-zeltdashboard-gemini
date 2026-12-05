@@ -45,8 +45,8 @@ jobs:
       - name: Collect release binaries
         run: |
           mkdir -p dist
-          cp firmware/.pio/build/guition_esp32s3_4848s040/firmware.bin dist/firmware.bin
-          cp firmware/.pio/build/guition_esp32s3_4848s040/factory.bin dist/factory.bin
+          cp firmware/.pio/build/guition_esp32s3_4848s040/grow-panel-gemini-firmware.bin dist/grow-panel-gemini-firmware.bin
+          cp firmware/.pio/build/guition_esp32s3_4848s040/grow-panel-gemini-factory.bin dist/grow-panel-gemini-factory.bin
           ls -lh dist/
           sha256sum dist/*.bin > dist/SHA256SUMS.txt
           cat dist/SHA256SUMS.txt
@@ -54,10 +54,10 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: bluetenwerk-growpanel-esp32s3-4848s040
+          name: grow-panel-gemini
           path: |
-            dist/firmware.bin
-            dist/factory.bin
+            dist/grow-panel-gemini-firmware.bin
+            dist/grow-panel-gemini-factory.bin
             dist/SHA256SUMS.txt
           retention-days: 30
 
@@ -66,7 +66,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/firmware.bin
-            dist/factory.bin
+            dist/grow-panel-gemini-firmware.bin
+            dist/grow-panel-gemini-factory.bin
             dist/SHA256SUMS.txt
           generate_release_notes: true
