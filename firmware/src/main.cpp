@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <lvgl.h>
 #include "config.h"
 #include "app_state.h"
 #include "display_hal.h"
@@ -44,8 +45,14 @@ void setup() {
     MqttBridge::begin();
 
     UiManager::buildDashboard();
-    Serial.printf("[MAIN] Dashboard ready! Free Heap: %u KB | Free PSRAM: %u KB\n",
-                  ESP.getFreeHeap() / 1024, ESP.getFreePsram() / 1024);
+    lv_mem_monitor_t lvMon;
+    lv_mem_monitor(&lvMon);
+    Serial.printf("[MAIN] Dashboard ready! LVGL: %u/%u KB (%u%%) | Heap: %u KB | PSRAM: %u KB\n",
+                  (unsigned)((lvMon.total_size - lvMon.free_size) / 1024),
+                  (unsigned)(lvMon.total_size / 1024),
+                  (unsigned)lvMon.used_pct,
+                  ESP.getFreeHeap() / 1024,
+                  ESP.getFreePsram() / 1024);
 }
 
 void loop() {

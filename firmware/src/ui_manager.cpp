@@ -916,7 +916,7 @@ static void buildTabZelt(lv_obj_t *page) {
         lv_obj_add_flag(lblUnit, LV_OBJ_FLAG_HIDDEN);
 
         lv_obj_t *lblDate = lv_label_create(tile);
-        lv_label_set_text(lblDate, "Geg.: —");
+        lv_label_set_text(lblDate, "Geg.: --");
         lv_obj_set_style_text_font(lblDate, &bw_font_14, 0);
         lv_obj_set_style_text_color(lblDate, cDim(), 0);
         lv_obj_align(lblDate, LV_ALIGN_BOTTOM_MID, 0, -5);
@@ -978,7 +978,9 @@ static void buildTabKlima(lv_obj_t *page) {
     lv_obj_set_style_line_color(s_chart, cBorder(), LV_PART_MAIN);
     lv_obj_set_style_line_opa(s_chart, LV_OPA_60, LV_PART_MAIN);
     lv_obj_set_style_line_width(s_chart, 3, LV_PART_ITEMS);
-    lv_obj_set_style_size(s_chart, 6, LV_PART_INDICATOR);
+    lv_obj_set_style_size(s_chart, 7, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(s_chart, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(s_chart, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_add_event_cb(s_chart, onChartDrawPartBegin, LV_EVENT_DRAW_PART_BEGIN, nullptr);
 
     // Single active series (switched cleanly between TEMP / RLF / VPD)
@@ -1043,6 +1045,7 @@ static void buildTabKlima(lv_obj_t *page) {
     lv_obj_set_style_bg_opa(s_bar_exhaust, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_radius(s_bar_exhaust, 7, LV_PART_MAIN);
     lv_obj_set_style_bg_color(s_bar_exhaust, cLime(), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(s_bar_exhaust, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(s_bar_exhaust, 7, LV_PART_INDICATOR);
 
     lv_obj_t *cardCirc = makeCard(page, 245, 280, 228, 92, 12);
@@ -1066,6 +1069,7 @@ static void buildTabKlima(lv_obj_t *page) {
     lv_obj_set_style_bg_opa(s_bar_circ, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_radius(s_bar_circ, 7, LV_PART_MAIN);
     lv_obj_set_style_bg_color(s_bar_circ, cViolet(), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_opa(s_bar_circ, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(s_bar_circ, 7, LV_PART_INDICATOR);
 }
 
@@ -1818,7 +1822,7 @@ static void refreshPots() {
             lv_label_set_text(w.lbl_date, buf);
             lv_obj_set_style_text_color(w.lbl_date, cCyan(), 0);
         } else {
-            lv_label_set_text(w.lbl_date, "Geg.: —");
+            lv_label_set_text(w.lbl_date, "Geg.: --");
             lv_obj_set_style_text_color(w.lbl_date, cDim(), 0);
         }
     }
@@ -2072,6 +2076,7 @@ void showOtaOverlay(uint8_t pct, const char *status) {
         lv_obj_set_style_bg_opa(s_ota_bar, LV_OPA_COVER, LV_PART_MAIN);
         lv_obj_set_style_radius(s_ota_bar, 11, LV_PART_MAIN);
         lv_obj_set_style_bg_color(s_ota_bar, cLime(), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(s_ota_bar, LV_OPA_COVER, LV_PART_INDICATOR);
         lv_obj_set_style_radius(s_ota_bar, 11, LV_PART_INDICATOR);
     }
 
@@ -2083,6 +2088,11 @@ void showOtaOverlay(uint8_t pct, const char *status) {
 }
 
 void loop() {
+    if (!s_dash_scr) {
+        lv_timer_handler();
+        return;
+    }
+
     if (g_state.dirty_climate) {
         g_state.dirty_climate = false;
         refreshClimate();
