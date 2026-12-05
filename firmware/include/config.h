@@ -66,11 +66,12 @@
 #define TOUCH_INT         255
 #define TOUCH_RST         255
 
-// Backlight PWM (GPIO 38, 150 Hz)
+// Backlight PWM (GPIO 38, 150 Hz, 12-bit -> div = 40MHz / (150 * 4096) = 65.1 <= 1023!)
 #define BL_PIN            38
 #define BL_PWM_CHANNEL    0
 #define BL_PWM_FREQ_HZ    150
-#define BL_PWM_RES_BITS   8
+#define BL_PWM_RES_BITS   12
+#define BL_PWM_MAX_DUTY   ((1U << BL_PWM_RES_BITS) - 1U)
 #define BL_DAY_PCT        100     // Tagphase (18h Licht): 100 %
 #define BL_NIGHT_WAKE_PCT 15      // Dunkelphase (6h Nacht) bei Touch: sanft 15 %
 #define BL_NIGHT_SLEEP_MS 20000UL // Nach 20 s Inaktivität in Dunkelphase: 0 % (null Störlicht)

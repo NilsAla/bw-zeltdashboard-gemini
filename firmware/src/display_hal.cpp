@@ -38,13 +38,19 @@ uint32_t s_last_fade_ms = 0;
 bool s_asleep = false;
 bool s_swallow_until_release = false;
 bool s_forced_bl = false;
+bool s_bl_pwm_ok = false;
+uint32_t s_bl_max_duty = BL_PWM_MAX_DUTY;
 
 static void writeBacklightPwm(uint8_t pct) {
     if (pct > 100) pct = 100;
     s_current_pct = pct;
-    // ESP32 Arduino LEDC promotes 255 -> 256 (100% solid DC HIGH, zero coil whine)
+    if (!s_bl_pwm_ok) {
+        digitalWrite(BL_PIN, pct > 0 ? HIGH : LOW);
+        return;
+    }
+    // ESP32 Arduino LEDC promotes max_duty (4095) -> 4096 (100% solid DC HIGH, zero coil whine)
     // and 0 -> 0% solid LOW (absolut null Störlicht in 6h-Dunkelphase).
-    uint32_t duty = (pct == 0) ? 0 : (uint32_t)((pct * 255U + 50U) / 100U);
+    uint32_t duty = (pct == 0) ? 0 : (uint32_t)(((uint64_t)pct * s_bl_max_duty + 50ULL) / 100ULL);
     ledcWrite(BL_PWM_CHANNEL, duty);
 }
 
@@ -163,9 +169,29 @@ static void logGt911ProductId() {
 namespace DisplayHal {
 
 bool begin() {
-    // 1. Backlight PWM on GPIO 38 @ 150 Hz — strictly 0% until first clean frame is latched
-    ledcSetup(BL_PWM_CHANNEL, BL_PWM_FREQ_HZ, BL_PWM_RES_BITS);
-    ledcAttachPin(BL_PIN, BL_PWM_CHANNEL);
+    // 1. Backlight PWM on GPIO 38 @ 150 Hz (12-bit: 40MHz / (150 * 4096) = 65.1 <= 1023)
+    pinMode(BL_PIN, OUTPUT);
+    digitalWrite(BL_PIN, LOW);
+    uint32_t actualFreq = ledcSetup(BL_PWM_CHANNEL, BL_PWM_FREQ_HZ, BL_PWM_RES_BITS);
+    if (actualFreq > 0) {
+        s_bl_pwm_ok = true;
+        s_bl_max_duty = BL_PWM_MAX_DUTY;
+        ledcAttachPin(BL_PIN, BL_PWM_CHANNEL);
+        Serial.printf("[HAL] Backlight LEDC ready: %lu Hz (%u-bit) on GPIO %u\n",
+                      (unsigned long)actualFreq, BL_PWM_RES_BITS, BL_PIN);
+    } else {
+        // Fallback: 1000 Hz @ 10-bit (or digital GPIO if LEDC unavailable)
+        actualFreq = ledcSetup(BL_PWM_CHANNEL, 1000, 10);
+        if (actualFreq > 0) {
+            s_bl_pwm_ok = true;
+            s_bl_max_duty = 1023;
+            ledcAttachPin(BL_PIN, BL_PWM_CHANNEL);
+            Serial.printf("[HAL] Backlight LEDC fallback: %lu Hz (10-bit)\n", (unsigned long)actualFreq);
+        } else {
+            s_bl_pwm_ok = false;
+            Serial.println("[HAL] Backlight LEDC unavailable -> digital GPIO fallback");
+        }
+    }
     writeBacklightPwm(0);
 
     // 2. Deselect microSD CS (GPIO 42) before ST7701S SWSPI init (shared SCK=48, MOSI=47)
