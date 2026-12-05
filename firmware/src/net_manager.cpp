@@ -1,6 +1,7 @@
 #include "net_manager.h"
 #include "config.h"
 #include "app_state.h"
+#include "mqtt_client.h"
 #include "ui_manager.h"
 #include "display_hal.h"
 #include "bw_logo_web.h"
@@ -62,15 +63,28 @@ static String buildPortalCss() {
         ".card{background:#063D33;border:1px solid #0E6353;border-radius:14px;padding:18px;margin-bottom:14px}"
         ".card h2{font-size:.95rem;color:#BBFF00;margin-bottom:12px;text-transform:uppercase;letter-spacing:.6px}"
         "label{display:block;font-size:.8rem;color:#9BB5AE;margin:10px 0 4px}"
-        "input[type=text],input[type=password],input[type=number]{width:100%;padding:11px 12px;"
+        "input[type=text],input[type=password],input[type=number],select{width:100%;padding:11px 12px;"
         "border-radius:10px;border:1px solid #0E6353;background:#033028;color:#F8F7F4;font-size:.95rem}"
-        "input:focus{outline:none;border-color:#BBFF00}"
+        "input:focus,select:focus{outline:none;border-color:#BBFF00}"
         ".row{display:flex;gap:10px}.row>div{flex:1}"
         ".chk{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:.88rem;color:#F8F7F4}"
         ".chk input{width:18px;height:18px;accent-color:#BBFF00}"
         "button,.btn{width:100%;margin-top:16px;padding:13px;border:none;border-radius:11px;"
         "background:#BBFF00;color:#033028;font-weight:800;font-size:1rem;cursor:pointer}"
         "button:disabled{opacity:.5;cursor:not-allowed}"
+        ".srow{display:flex;align-items:center;gap:8px;margin-top:8px}"
+        ".dot{width:14px;height:14px;border-radius:50%;flex:0 0 14px}"
+        ".xbtn{width:40px;min-width:40px;margin:0;padding:10px 0;background:#033028;color:#9BB5AE;"
+        "border:1px solid #0E6353;font-size:1.1rem;font-weight:700;line-height:1}"
+        ".addbtn{margin-top:12px;background:#095244;color:#BBFF00;border:1px solid #0E6353;padding:10px;font-size:.9rem}"
+        ".pgrid{display:grid;grid-template-columns:1fr;gap:10px}"
+        ".pitem{background:#033028;border:1px solid #0E6353;border-radius:11px;padding:11px}"
+        ".phdr{display:flex;align-items:center;gap:9px;margin-bottom:4px;font-size:.84rem;color:#9BB5AE}"
+        ".pbadge{display:inline-flex;align-items:center;justify-content:center;width:36px;height:25px;"
+        "border-radius:7px;font-weight:800;font-size:.82rem;color:#033028;flex:0 0 36px}"
+        ".banner{background:#095244;border:1px solid #BBFF00;color:#BBFF00;border-radius:11px;"
+        "padding:11px 14px;margin-bottom:14px;font-size:.88rem;font-weight:700;text-align:center}"
+        ".hint{font-size:.82rem;color:#9BB5AE;margin-bottom:10px;line-height:1.4}"
         ".meta{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:.82rem}"
         ".meta div{background:#033028;padding:9px 10px;border-radius:9px;border:1px solid #0E6353}"
         ".meta span{display:block;color:#9BB5AE;font-size:.72rem}"
@@ -98,7 +112,7 @@ static void handleRoot() {
     html += BW_LOGO_DATA_URI;
     html += F("' alt='Blütenwerk'><div><h1>" FW_NAME "</h1>"
               "<p>Blütenwerk Münster e.V. · FW v" FW_VERSION " · " MDNS_HOSTNAME ".local</p></div></div>"
-              "<div class='nav'><a class='act' href='/'>Setup</a><a href='/ota'>Firmware OTA</a></div>");
+              "<div class='nav'><a class='act' href='/'>Setup</a><a href='/plants'>Pflanzen</a><a href='/ota'>OTA</a></div>");
 
     html += F("<div class='card'><h2>Status</h2><div class='meta'>");
     html += F("<div><span>WLAN</span><b class='");
@@ -199,6 +213,225 @@ static void handleSave() {
     s_reboot_at_ms = millis() + 1500;
 }
 
+static String hexColorStr(uint32_t hex) {
+    char buf[10];
+    snprintf(buf, sizeof(buf), "#%06lX", (unsigned long)(hex & 0xFFFFFFUL));
+    return String(buf);
+}
+
+static void handlePlantsPage() {
+    String html;
+    html.reserve(10240);
+    html += F("<!doctype html><html lang='de'><head><meta charset='utf-8'>"
+              "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+              "<title>" FW_NAME " · Pflanzen &amp; Sorten</title>"
+              "<link rel='icon' href='");
+    html += BW_LOGO_DATA_URI;
+    html += F("'>");
+    html += buildPortalCss();
+    html += F("</head><body><div class='wrap'><div class='hdr'><img src='");
+    html += BW_LOGO_DATA_URI;
+    html += F("' alt='Blütenwerk'><div><h1>Pflanzen &amp; Sorten</h1>"
+              "<p>Blütenwerk Münster e.V. · FW v" FW_VERSION " · " MDNS_HOSTNAME ".local</p></div></div>"
+              "<div class='nav'><a href='/'>Setup</a><a class='act' href='/plants'>Pflanzen</a><a href='/ota'>OTA</a></div>");
+
+    if (s_server.hasArg("saved")) {
+        html += F("<div class='banner'>Gespeichert! Pflanzen &amp; Sorten wurden direkt auf dem Panel aktualisiert.</div>");
+    }
+
+    html += F("<form method='POST' action='/plants/save'>"
+              "<div class='card'><h2>Sorten-Liste (bis zu 8 Sorten)</h2>"
+              "<p class='hint'>Trage hier deine Sorten ein. Auf dem Panel kannst du dann jeden Topf antippen und direkt eine Sorte auswählen.</p>");
+
+    uint8_t visibleCount = 2;
+    for (uint8_t i = 0; i < MAX_STRAINS; ++i) {
+        if (g_state.strains[i][0] != '\0' && (i + 1) > visibleCount) {
+            visibleCount = i + 1;
+        }
+    }
+
+    for (uint8_t i = 0; i < MAX_STRAINS; ++i) {
+        bool show = (i < visibleCount);
+        html += F("<div class='srow' id='sr");
+        html += String(i);
+        html += F("'");
+        if (!show) html += F(" style='display:none'");
+        html += F("><span class='dot' style='background:");
+        html += hexColorStr(STRAIN_HEX_COLORS[i]);
+        html += F("'></span><input type='text' id='s");
+        html += String(i);
+        html += F("' name='s");
+        html += String(i);
+        html += F("' maxlength='31' value='");
+        html += htmlEscape(g_state.strains[i]);
+        html += F("' placeholder='Sorte ");
+        html += String(i + 1);
+        html += F(" (z.B. RS11, Amnesia...)' oninput='syncSelects()'>");
+        if (i >= 1) {
+            html += F("<button type='button' class='xbtn' onclick='clearStrain(");
+            html += String(i);
+            html += F(")' title='Entfernen'>&times;</button>");
+        }
+        html += F("</div>");
+    }
+
+    html += F("<button type='button' id='addBtn' class='addbtn' onclick='addStrain()'");
+    if (visibleCount >= MAX_STRAINS) html += F(" style='display:none'");
+    html += F(">+ Weitere Sorte hinzufügen</button></div>");
+
+    html += F("<div class='card'><h2>Pflanzen im Zelt (P1 – P6)</h2>"
+              "<p class='hint'>Optional eigene Pflanzennamen vergeben (leer = P1–P6) und Sorte direkt zuordnen.</p>"
+              "<div class='pgrid'>");
+
+    static const char *potPos[6] = {
+        "Reihe 1 · Links",  "Reihe 1 · Mitte",  "Reihe 1 · Rechts",
+        "Reihe 2 · Links",  "Reihe 2 · Mitte",  "Reihe 2 · Rechts"
+    };
+
+    for (uint8_t i = 0; i < 6; ++i) {
+        uint8_t activeSi = g_state.getPotStrainIdx(i);
+        html += F("<div class='pitem'><div class='phdr'><span class='pbadge' id='pb");
+        html += String(i);
+        html += F("' style='background:");
+        html += hexColorStr(STRAIN_HEX_COLORS[activeSi]);
+        html += F("'>P");
+        html += String(i + 1);
+        html += F("</span><span>");
+        html += potPos[i];
+        html += F("</span></div><div class='row'><div><label>Pflanzenname</label>"
+                  "<input type='text' name='p");
+        html += String(i);
+        html += F("' maxlength='23' value='");
+        html += htmlEscape(g_state.pots[i].name);
+        html += F("' placeholder='P");
+        html += String(i + 1);
+        html += F("'></div><div><label>Sorte</label><select id='ps");
+        html += String(i);
+        html += F("' name='ps");
+        html += String(i);
+        html += F("' data-sel='");
+        html += String(activeSi);
+        html += F("' onchange='updateBadges()'>");
+
+        for (uint8_t s = 0; s < MAX_STRAINS; ++s) {
+            if (g_state.strains[s][0] == '\0') continue;
+            html += F("<option value='");
+            html += String(s);
+            html += F("'");
+            if (s == activeSi) html += F(" selected");
+            html += F(">");
+            html += htmlEscape(g_state.strains[s]);
+            html += F("</option>");
+        }
+        html += F("</select></div></div></div>");
+    }
+
+    html += F("</div><button type='submit'>Pflanzen &amp; Sorten speichern</button></div></form></div>"
+              "<script>"
+              "const COLS=['#BBFF00','#AF81C2','#5EEAD4','#FDE047','#60A5FA','#F472B6','#4ADE80','#E2E8F0'];"
+              "function updateBadges(){"
+              "for(let i=0;i<6;i++){"
+              "const sel=document.getElementById('ps'+i);"
+              "const b=document.getElementById('pb'+i);"
+              "const idx=parseInt(sel.value,10)||0;"
+              "sel.dataset.sel=String(idx);"
+              "if(b)b.style.background=COLS[idx]||COLS[0];"
+              "}}"
+              "function syncSelects(){"
+              "const list=[];"
+              "for(let i=0;i<8;i++){"
+              "const inp=document.getElementById('s'+i);"
+              "if(inp&&inp.value.trim().length>0)list.push({idx:i,name:inp.value.trim()});"
+              "}"
+              "if(list.length===0)list.push({idx:0,name:'Sorte A'});"
+              "for(let p=0;p<6;p++){"
+              "const sel=document.getElementById('ps'+p);"
+              "const cur=parseInt(sel.value||sel.dataset.sel||'0',10);"
+              "sel.innerHTML='';"
+              "let found=false;"
+              "for(const it of list){"
+              "const o=document.createElement('option');"
+              "o.value=String(it.idx);o.textContent=it.name;"
+              "if(it.idx===cur){o.selected=true;found=true;}"
+              "sel.appendChild(o);"
+              "}"
+              "if(!found&&sel.options.length>0)sel.options[0].selected=true;"
+              "}"
+              "updateBadges();"
+              "}"
+              "function addStrain(){"
+              "let hidden=0,opened=false;"
+              "for(let i=0;i<8;i++){"
+              "const r=document.getElementById('sr'+i);"
+              "if(r&&r.style.display==='none'){"
+              "if(!opened){r.style.display='flex';document.getElementById('s'+i).focus();opened=true;}"
+              "else{hidden++;}"
+              "}}"
+              "if(hidden===0)document.getElementById('addBtn').style.display='none';"
+              "}"
+              "function clearStrain(i){"
+              "const inp=document.getElementById('s'+i);"
+              "if(inp)inp.value='';"
+              "if(i>=2){"
+              "const r=document.getElementById('sr'+i);"
+              "if(r)r.style.display='none';"
+              "document.getElementById('addBtn').style.display='block';"
+              "}"
+              "syncSelects();"
+              "}"
+              "updateBadges();"
+              "</script></body></html>");
+
+    s_server.send(200, "text/html; charset=utf-8", html);
+}
+
+static void handleSavePlants() {
+    for (uint8_t i = 0; i < MAX_STRAINS; ++i) {
+        String key = "s" + String(i);
+        String val = s_server.arg(key);
+        val.trim();
+        strncpy(g_state.strains[i], val.c_str(), STRAIN_NAME_LEN - 1);
+        g_state.strains[i][STRAIN_NAME_LEN - 1] = '\0';
+    }
+
+    int firstValid = -1;
+    for (uint8_t i = 0; i < MAX_STRAINS; ++i) {
+        if (g_state.strains[i][0] != '\0') {
+            firstValid = i;
+            break;
+        }
+    }
+    if (firstValid < 0) {
+        strncpy(g_state.strains[0], "Sorte A", STRAIN_NAME_LEN - 1);
+        g_state.strains[0][STRAIN_NAME_LEN - 1] = '\0';
+        firstValid = 0;
+    }
+
+    for (uint8_t i = 0; i < 6; ++i) {
+        String pKey = "p" + String(i);
+        String pVal = s_server.arg(pKey);
+        pVal.trim();
+        strncpy(g_state.pots[i].name, pVal.c_str(), PLANT_NAME_LEN - 1);
+        g_state.pots[i].name[PLANT_NAME_LEN - 1] = '\0';
+
+        String sKey = "ps" + String(i);
+        int si = s_server.arg(sKey).toInt();
+        if (si < 0 || si >= MAX_STRAINS || g_state.strains[si][0] == '\0') {
+            si = firstValid;
+        }
+        g_state.pots[i].strain_idx = (uint8_t)si;
+    }
+
+    g_state.syncLegacyStrains();
+    g_state.plants_local_saved = true;
+    NetManager::savePlantsConfig();
+    g_state.dirty_pots = true;
+    MqttBridge::sendPlantsConfig();
+
+    s_server.sendHeader("Location", "/plants?saved=1", true);
+    s_server.send(303, "text/plain", "Saved");
+}
+
 static void handleOtaPage() {
     String html;
     html.reserve(5200);
@@ -213,7 +446,7 @@ static void handleOtaPage() {
     html += BW_LOGO_DATA_URI;
     html += F("' alt='Blütenwerk'><div><h1>" FW_NAME " · OTA</h1>"
               "<p>Aktuelle Version: v" FW_VERSION " · Guition ESP32-S3-4848S040</p></div></div>"
-              "<div class='nav'><a href='/'>Setup</a><a class='act' href='/ota'>Firmware OTA</a></div>"
+              "<div class='nav'><a href='/'>Setup</a><a href='/plants'>Pflanzen</a><a class='act' href='/ota'>OTA</a></div>"
               "<div class='card'><h2>OTA-Firmware (.bin) hochladen</h2>"
               "<p style='font-size:.84rem;color:#9BB5AE;margin-bottom:12px'>"
               "Für Browser-OTA bitte <b>" FW_NAME "-firmware.bin</b> auswählen (nicht factory.bin).</p>"
@@ -324,13 +557,15 @@ static void startWebServer() {
 
     s_server.on("/", HTTP_GET, handleRoot);
     s_server.on("/save", HTTP_POST, handleSave);
+    s_server.on("/plants", HTTP_GET, handlePlantsPage);
+    s_server.on("/plants/save", HTTP_POST, handleSavePlants);
     s_server.on("/ota", HTTP_GET, handleOtaPage);
     s_server.on("/ota", HTTP_POST, handleOtaDone, handleOtaUpload);
     s_server.on("/api/status", HTTP_GET, handleApiStatus);
     s_server.onNotFound(handleNotFound);
     s_server.begin();
     s_server_started = true;
-    Serial.println("[NET] HTTP Server started on port 80 (/ and /ota)");
+    Serial.println("[NET] HTTP Server started on port 80 (/, /plants, /ota)");
 }
 
 static void startMdnsIfReady() {
@@ -364,6 +599,8 @@ void loadConfig() {
     }
     g_net_cfg.touch_flip = s_prefs.getBool("t_flip", false);
     s_prefs.end();
+
+    loadPlantsConfig();
 }
 
 void saveConfig() {
@@ -378,6 +615,68 @@ void saveConfig() {
     s_prefs.putBool("t_flip", g_net_cfg.touch_flip);
     s_prefs.end();
     Serial.println("[NET] Configuration saved to NVS");
+}
+
+void loadPlantsConfig() {
+    s_prefs.begin("bw_plants", true);
+    bool init = s_prefs.getBool("init", false);
+    if (init) {
+        g_state.plants_local_saved = true;
+        bool anyStrain = false;
+        for (uint8_t i = 0; i < MAX_STRAINS; ++i) {
+            char key[8];
+            snprintf(key, sizeof(key), "str%u", (unsigned)i);
+            String val = s_prefs.getString(key, "");
+            strncpy(g_state.strains[i], val.c_str(), STRAIN_NAME_LEN - 1);
+            g_state.strains[i][STRAIN_NAME_LEN - 1] = '\0';
+            if (g_state.strains[i][0] != '\0') anyStrain = true;
+        }
+        if (!anyStrain) {
+            strncpy(g_state.strains[0], "Sorte A", STRAIN_NAME_LEN - 1);
+            g_state.strains[0][STRAIN_NAME_LEN - 1] = '\0';
+        }
+        for (uint8_t i = 0; i < 6; ++i) {
+            char nKey[10];
+            char sKey[10];
+            snprintf(nKey, sizeof(nKey), "pname%u", (unsigned)i);
+            snprintf(sKey, sizeof(sKey), "pstr%u", (unsigned)i);
+            String nm = s_prefs.getString(nKey, "");
+            strncpy(g_state.pots[i].name, nm.c_str(), PLANT_NAME_LEN - 1);
+            g_state.pots[i].name[PLANT_NAME_LEN - 1] = '\0';
+            uint8_t si = s_prefs.getUChar(sKey, (i < 3) ? 0 : 1);
+            if (si >= MAX_STRAINS || g_state.strains[si][0] == '\0') {
+                si = 0;
+                for (uint8_t k = 0; k < MAX_STRAINS; ++k) {
+                    if (g_state.strains[k][0] != '\0') { si = k; break; }
+                }
+            }
+            g_state.pots[i].strain_idx = si;
+        }
+        g_state.syncLegacyStrains();
+        g_state.dirty_pots = true;
+        Serial.println("[NET] Loaded plants & strains from NVS");
+    }
+    s_prefs.end();
+}
+
+void savePlantsConfig() {
+    s_prefs.begin("bw_plants", false);
+    s_prefs.putBool("init", true);
+    for (uint8_t i = 0; i < MAX_STRAINS; ++i) {
+        char key[8];
+        snprintf(key, sizeof(key), "str%u", (unsigned)i);
+        s_prefs.putString(key, g_state.strains[i]);
+    }
+    for (uint8_t i = 0; i < 6; ++i) {
+        char nKey[10];
+        char sKey[10];
+        snprintf(nKey, sizeof(nKey), "pname%u", (unsigned)i);
+        snprintf(sKey, sizeof(sKey), "pstr%u", (unsigned)i);
+        s_prefs.putString(nKey, g_state.pots[i].name);
+        s_prefs.putUChar(sKey, g_state.pots[i].strain_idx);
+    }
+    s_prefs.end();
+    Serial.println("[NET] Plants & strains saved to NVS");
 }
 
 bool isSetupConfigPresent() {

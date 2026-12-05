@@ -33,6 +33,10 @@ static inline lv_color_t cNightBand() { return lv_color_hex(BW_HEX_NIGHT_BAND); 
 static inline lv_color_t cBadDay()    { return lv_color_hex(BW_HEX_BAD_DAY); }
 static inline lv_color_t cBadNight()  { return lv_color_hex(BW_HEX_BAD_NIGHT); }
 
+static inline lv_color_t strainColor(uint8_t strainIdx) {
+    return lv_color_hex(STRAIN_HEX_COLORS[strainIdx < MAX_STRAINS ? strainIdx : 0]);
+}
+
 static void styleNoChrome(lv_obj_t *obj) {
     lv_obj_set_style_bg_opa(obj, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(obj, 0, 0);
@@ -111,6 +115,8 @@ lv_obj_t *s_tab_lbls[3] = {nullptr, nullptr, nullptr};
 // =============================================================================
 // Tab 1: ZELT
 // =============================================================================
+lv_obj_t *s_card_kpi[3] = {};
+lv_obj_t *s_lbl_kpi_title[3] = {};
 lv_obj_t *s_lbl_temp = nullptr;
 lv_obj_t *s_lbl_rh = nullptr;
 lv_obj_t *s_lbl_vpd = nullptr;
@@ -121,6 +127,7 @@ struct PotTileWidgets {
     lv_obj_t *card;
     lv_obj_t *lbl_id;
     lv_obj_t *lbl_badge;
+    lv_obj_t *lbl_strain;
     lv_obj_t *lbl_ec;
     lv_obj_t *lbl_unit;
     lv_obj_t *lbl_date;
@@ -154,6 +161,8 @@ lv_coord_t s_chart_y_min = 160;
 lv_coord_t s_chart_y_max = 320;
 lv_coord_t s_chart_good_min = 200;
 lv_coord_t s_chart_good_max = 280;
+bool s_chart_has_target = false;
+lv_coord_t s_chart_target_val = 260;
 
 // =============================================================================
 // Tab 3: DÜNGER
@@ -180,19 +189,27 @@ lv_obj_t *s_lbl_ec_cal = nullptr;
 // =============================================================================
 lv_obj_t *s_pot_modal = nullptr;
 uint8_t s_modal_pot_idx = 0;
-bool s_modal_drain_mode = false;
+uint8_t s_modal_mode = 0; // 0=WASSER, 1=DRAIN, 2=SORTE
 uint16_t s_modal_water_ml = 0;
 float s_modal_drain_ec = 1.9f;
 float s_modal_drain_ph = 5.8f;
 
 lv_obj_t *s_pm_badge_id = nullptr;
 lv_obj_t *s_pm_lbl_id = nullptr;
+lv_obj_t *s_pm_btn_strain = nullptr;
+lv_obj_t *s_pm_lbl_pot_name = nullptr;
 lv_obj_t *s_pm_lbl_strain = nullptr;
 lv_obj_t *s_pm_lbl_topped = nullptr;
 lv_obj_t *s_pm_btn_water_tab = nullptr;
 lv_obj_t *s_pm_btn_drain_tab = nullptr;
+lv_obj_t *s_pm_btn_strain_tab = nullptr;
 lv_obj_t *s_pm_panel_water = nullptr;
 lv_obj_t *s_pm_panel_drain = nullptr;
+lv_obj_t *s_pm_panel_strain = nullptr;
+lv_obj_t *s_pm_strain_btns[MAX_STRAINS] = {};
+lv_obj_t *s_pm_strain_lbls[MAX_STRAINS] = {};
+uint8_t s_pm_btn_strain_slot[MAX_STRAINS] = {};
+lv_obj_t *s_pm_lbl_strain_hint = nullptr;
 lv_obj_t *s_pm_lbl_ml = nullptr;
 lv_obj_t *s_pm_lbl_last_w = nullptr;
 lv_obj_t *s_pm_lbl_ec = nullptr;
@@ -209,6 +226,19 @@ bool s_cal_is_ph = true;
 lv_obj_t *s_info_modal = nullptr;
 lv_obj_t *s_info_lbl_body = nullptr;
 
+// MarsPro Climate Thresholds & Targets Modal
+lv_obj_t *s_climate_modal = nullptr;
+uint8_t s_cm_tab = 0; // 0=TEMP, 1=RLF, 2=VPD
+ClimateLimits s_cm_draft;
+lv_obj_t *s_cm_lbl_sub = nullptr;
+lv_obj_t *s_cm_tab_btns[3] = {};
+lv_obj_t *s_cm_panels[3] = {};
+lv_obj_t *s_cm_lbl_temp[5] = {}; // Day, Night, Deadband, Alarm Min, Alarm Max
+lv_obj_t *s_cm_lbl_humi[5] = {}; // Day, Night, Deadband, Alarm Min, Alarm Max
+lv_obj_t *s_cm_lbl_vpd_min = nullptr;
+lv_obj_t *s_cm_lbl_vpd_max = nullptr;
+lv_obj_t *s_cm_btn_save = nullptr;
+
 uint32_t s_last_timer_tick_ms = 0;
 
 // Forward declarations
@@ -219,6 +249,8 @@ static void refreshTimers();
 static void refreshNet();
 static void refreshFertilizerCalc();
 static void refreshPotModalValues();
+static void refreshClimateModalValues();
+static void openClimateModal(uint8_t tab);
 
 // =============================================================================
 // Tab Switching
@@ -254,16 +286,17 @@ static void onTabClick(lv_event_t *e) {
 // =============================================================================
 static void updateInfoModalText() {
     if (!s_info_lbl_body) return;
-    char buf[320];
+    char buf[360];
     snprintf(
         buf, sizeof(buf),
-        "URL:   http://%s.local\n"
-        "OTA:   http://%s.local/ota\n"
-        "IP:      %s\n"
-        "WLAN: %s\n"
-        "MQTT: %s (%s:%u)\n"
-        "Licht: %s · BL %u%%\n"
-        "FW:    v%s",
+        "Web:    http://%s.local\n"
+        "Sorten: http://%s.local/plants\n"
+        "OTA:    http://%s.local/ota\n"
+        "IP:       %s\n"
+        "WLAN:  %s\n"
+        "MQTT:  %s (%s:%u)\n"
+        "Licht:  %s · BL %u%% · v%s",
+        MDNS_HOSTNAME,
         MDNS_HOSTNAME,
         MDNS_HOSTNAME,
         g_state.ip_str,
@@ -271,7 +304,7 @@ static void updateInfoModalText() {
         g_state.mqtt_connected ? "Verbunden" : "Offline",
         g_net_cfg.mqtt_host[0] ? g_net_cfg.mqtt_host : "—",
         g_net_cfg.mqtt_port,
-        g_state.is_day ? "18h Lichtphase" : "6h Dunkelphase",
+        g_state.is_day ? "18h Licht" : "6h Dunkel",
         DisplayHal::getCurrentBacklightPercent(),
         FW_VERSION
     );
@@ -304,50 +337,69 @@ static void onSaucerPillClick(lv_event_t * /*e*/) {
 // =============================================================================
 // Pot Modal Logic
 // =============================================================================
-static void setPotModalMode(bool drainMode) {
-    s_modal_drain_mode = drainMode;
-    if (!drainMode) {
-        lv_obj_clear_flag(s_pm_panel_water, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_pm_panel_drain, LV_OBJ_FLAG_HIDDEN);
+static void setPotModalMode(uint8_t mode) {
+    if (mode > 2) mode = 0;
+    s_modal_mode = mode;
 
-        lv_obj_set_style_bg_color(s_pm_btn_water_tab, cLime(), 0);
-        lv_obj_set_style_border_color(s_pm_btn_water_tab, cLime(), 0);
-        lv_obj_set_style_text_color(lv_obj_get_child(s_pm_btn_water_tab, 0), cBg(), 0);
+    uint8_t activeSi = g_state.getPotStrainIdx(s_modal_pot_idx);
+    lv_color_t activeStrainCol = strainColor(activeSi);
 
-        lv_obj_set_style_bg_color(s_pm_btn_drain_tab, cCard(), 0);
-        lv_obj_set_style_border_color(s_pm_btn_drain_tab, cBorder(), 0);
-        lv_obj_set_style_text_color(lv_obj_get_child(s_pm_btn_drain_tab, 0), cDim(), 0);
+    lv_obj_t *panels[3] = {s_pm_panel_water, s_pm_panel_drain, s_pm_panel_strain};
+    lv_obj_t *tabs[3]   = {s_pm_btn_water_tab, s_pm_btn_drain_tab, s_pm_btn_strain_tab};
+    lv_color_t cols[3]  = {cLime(), cViolet(), activeStrainCol};
 
-        lv_obj_set_style_bg_color(s_pm_btn_ok, cLime(), 0);
-        lv_obj_set_style_border_color(s_pm_btn_ok, cLime(), 0);
-    } else {
-        lv_obj_add_flag(s_pm_panel_water, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(s_pm_panel_drain, LV_OBJ_FLAG_HIDDEN);
-
-        lv_obj_set_style_bg_color(s_pm_btn_water_tab, cCard(), 0);
-        lv_obj_set_style_border_color(s_pm_btn_water_tab, cBorder(), 0);
-        lv_obj_set_style_text_color(lv_obj_get_child(s_pm_btn_water_tab, 0), cDim(), 0);
-
-        lv_obj_set_style_bg_color(s_pm_btn_drain_tab, cViolet(), 0);
-        lv_obj_set_style_border_color(s_pm_btn_drain_tab, cViolet(), 0);
-        lv_obj_set_style_text_color(lv_obj_get_child(s_pm_btn_drain_tab, 0), cBg(), 0);
-
-        lv_obj_set_style_bg_color(s_pm_btn_ok, cViolet(), 0);
-        lv_obj_set_style_border_color(s_pm_btn_ok, cViolet(), 0);
+    for (uint8_t i = 0; i < 3; ++i) {
+        if (i == mode) {
+            lv_obj_clear_flag(panels[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_bg_color(tabs[i], cols[i], 0);
+            lv_obj_set_style_border_color(tabs[i], cols[i], 0);
+            lv_obj_set_style_text_color(lv_obj_get_child(tabs[i], 0), cBg(), 0);
+        } else {
+            lv_obj_add_flag(panels[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_bg_color(tabs[i], cCard(), 0);
+            lv_obj_set_style_border_color(tabs[i], cBorder(), 0);
+            lv_obj_set_style_text_color(lv_obj_get_child(tabs[i], 0), cDim(), 0);
+        }
     }
+
+    lv_obj_set_style_bg_color(s_pm_btn_ok, cols[mode], 0);
+    lv_obj_set_style_border_color(s_pm_btn_ok, cols[mode], 0);
+    lv_label_set_text(lv_obj_get_child(s_pm_btn_ok, 0), (mode == 2) ? "FERTIG" : "OK · SPEICHERN");
+
     refreshPotModalValues();
 }
 
 static void refreshPotModalValues() {
     const PotState &p = g_state.pots[s_modal_pot_idx];
-    bool isStrainA = (s_modal_pot_idx < 3);
-    lv_color_t strainCol = isStrainA ? cLime() : cViolet();
+    uint8_t activeSi = g_state.getPotStrainIdx(s_modal_pot_idx);
+    lv_color_t strainCol = strainColor(activeSi);
 
     char buf[64];
     snprintf(buf, sizeof(buf), "P%u", p.id);
     lv_label_set_text(s_pm_lbl_id, buf);
     lv_obj_set_style_bg_color(s_pm_badge_id, strainCol, 0);
-    lv_label_set_text(s_pm_lbl_strain, isStrainA ? g_state.strain_a : g_state.strain_b);
+
+    // Header strain & plant name button
+    lv_obj_set_style_border_color(s_pm_btn_strain, strainCol, 0);
+    lv_obj_set_style_text_color(s_pm_lbl_strain, strainCol, 0);
+    lv_label_set_text(s_pm_lbl_strain, g_state.getStrainName(activeSi));
+    if (p.name[0] != '\0') {
+        lv_label_set_text(s_pm_lbl_pot_name, p.name);
+        lv_obj_clear_flag(s_pm_lbl_pot_name, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_text_font(s_pm_lbl_strain, &bw_font_14, 0);
+        lv_obj_align(s_pm_lbl_strain, LV_ALIGN_BOTTOM_LEFT, 10, -3);
+    } else {
+        lv_obj_add_flag(s_pm_lbl_pot_name, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_text_font(s_pm_lbl_strain, &bw_font_16, 0);
+        lv_obj_align(s_pm_lbl_strain, LV_ALIGN_LEFT_MID, 10, 0);
+    }
+
+    if (s_modal_mode == 2) {
+        lv_obj_set_style_bg_color(s_pm_btn_strain_tab, strainCol, 0);
+        lv_obj_set_style_border_color(s_pm_btn_strain_tab, strainCol, 0);
+        lv_obj_set_style_bg_color(s_pm_btn_ok, strainCol, 0);
+        lv_obj_set_style_border_color(s_pm_btn_ok, strainCol, 0);
+    }
 
     snprintf(buf, sizeof(buf), "Getoppt: %s", p.topped_date[0] ? p.topped_date : "Noch nie");
     lv_label_set_text(s_pm_lbl_topped, buf);
@@ -394,6 +446,38 @@ static void refreshPotModalValues() {
         lv_obj_set_style_text_color(s_pm_lbl_ph, cViolet(), 0);
         lv_obj_set_style_text_color(s_pm_lbl_ph_status, cLime(), 0);
     }
+
+    // SORTE picker grid (packs configured non-empty strains cleanly into 2x4 buttons)
+    uint8_t btnIdx = 0;
+    for (uint8_t s = 0; s < MAX_STRAINS; ++s) {
+        if (g_state.strains[s][0] == '\0') continue;
+        lv_obj_t *btn = s_pm_strain_btns[btnIdx];
+        lv_obj_t *lbl = s_pm_strain_lbls[btnIdx];
+        s_pm_btn_strain_slot[btnIdx] = s;
+
+        bool selected = (s == activeSi);
+        lv_color_t col = strainColor(s);
+        lv_obj_clear_flag(btn, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(btn, selected ? col : cCard(), 0);
+        lv_obj_set_style_border_color(btn, col, 0);
+        lv_obj_set_style_border_width(btn, 2, 0);
+        lv_obj_set_style_text_color(lbl, selected ? cBg() : cText(), 0);
+
+        if (selected) {
+            snprintf(buf, sizeof(buf), "✓ %s", g_state.strains[s]);
+            lv_label_set_text(lbl, buf);
+        } else {
+            lv_label_set_text(lbl, g_state.strains[s]);
+        }
+        btnIdx++;
+    }
+    for (uint8_t b = btnIdx; b < MAX_STRAINS; ++b) {
+        lv_obj_add_flag(s_pm_strain_btns[b], LV_OBJ_FLAG_HIDDEN);
+    }
+    if (s_pm_lbl_strain_hint) {
+        if (btnIdx <= 6) lv_obj_clear_flag(s_pm_lbl_strain_hint, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_pm_lbl_strain_hint, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 static void openPotModal(uint8_t idx) {
@@ -403,7 +487,7 @@ static void openPotModal(uint8_t idx) {
     s_modal_water_ml = 0;
     s_modal_drain_ec = (p.drain_ec > 0.05f) ? p.drain_ec : g_state.feed_ec;
     s_modal_drain_ph = (p.drain_ph > 0.05f) ? p.drain_ph : TARGET_PH;
-    setPotModalMode(false); // Start in WASSER tab
+    setPotModalMode(0); // Start in WASSER tab
     lv_obj_clear_flag(s_pot_modal, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(s_pot_modal);
 }
@@ -427,8 +511,23 @@ static void onPotModalTopped(lv_event_t * /*e*/) {
 }
 
 static void onPotModalSwitchMode(lv_event_t *e) {
-    bool drain = ((uintptr_t)lv_event_get_user_data(e) != 0);
-    setPotModalMode(drain);
+    uint8_t mode = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
+    setPotModalMode(mode);
+}
+
+static void onPotModalStrainSelect(lv_event_t *e) {
+    uint8_t btnIdx = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
+    if (btnIdx >= MAX_STRAINS) return;
+    uint8_t slot = s_pm_btn_strain_slot[btnIdx];
+    if (slot >= MAX_STRAINS || g_state.strains[slot][0] == '\0') return;
+
+    PotState &p = g_state.pots[s_modal_pot_idx];
+    p.strain_idx = slot;
+    g_state.plants_local_saved = true;
+    NetManager::savePlantsConfig();
+    MqttBridge::sendPotStrain(p.id, slot, g_state.getStrainName(slot), p.name);
+    g_state.dirty_pots = true;
+    setPotModalMode(2);
 }
 
 static void onWaterAdd(lv_event_t *e) {
@@ -462,7 +561,7 @@ static void onDrainPhStep(lv_event_t *e) {
 
 static void onPotModalOk(lv_event_t * /*e*/) {
     PotState &p = g_state.pots[s_modal_pot_idx];
-    if (!s_modal_drain_mode) {
+    if (s_modal_mode == 0) {
         if (s_modal_water_ml > 0) {
             p.water_ml = s_modal_water_ml;
             strncpy(p.water_date, "Heute", sizeof(p.water_date) - 1);
@@ -479,13 +578,180 @@ static void onPotModalOk(lv_event_t * /*e*/) {
 
             MqttBridge::sendWater(p.id, s_modal_water_ml);
         }
-    } else {
+    } else if (s_modal_mode == 1) {
         p.drain_ec = s_modal_drain_ec;
         p.drain_ph = s_modal_drain_ph;
         g_state.dirty_pots = true;
         MqttBridge::sendDrain(p.id, s_modal_drain_ec, s_modal_drain_ph);
     }
     lv_obj_add_flag(s_pot_modal, LV_OBJ_FLAG_HIDDEN);
+}
+
+// =============================================================================
+// MarsPro Climate Thresholds & Targets Modal Logic
+// =============================================================================
+static lv_color_t metricColor(uint8_t metric);
+
+static inline uintptr_t encodeLimitStep(uint8_t fieldId, int8_t delta) {
+    return (uintptr_t)(((uint32_t)fieldId << 8) | (uint8_t)delta);
+}
+
+static void setClimateModalTab(uint8_t tab) {
+    if (tab > 2) tab = 0;
+    s_cm_tab = tab;
+    lv_color_t activeCols[3] = {cLime(), cCyan(), cViolet()};
+    for (uint8_t i = 0; i < 3; ++i) {
+        lv_obj_t *lbl = lv_obj_get_child(s_cm_tab_btns[i], 0);
+        if (i == tab) {
+            lv_obj_clear_flag(s_cm_panels[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_bg_color(s_cm_tab_btns[i], activeCols[i], 0);
+            lv_obj_set_style_border_color(s_cm_tab_btns[i], activeCols[i], 0);
+            lv_obj_set_style_text_color(lbl, (i == 2) ? cText() : cBg(), 0);
+        } else {
+            lv_obj_add_flag(s_cm_panels[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_bg_color(s_cm_tab_btns[i], cCard(), 0);
+            lv_obj_set_style_border_color(s_cm_tab_btns[i], cBorder(), 0);
+            lv_obj_set_style_text_color(lbl, cDim(), 0);
+        }
+    }
+}
+
+static void refreshClimateModalValues() {
+    char buf[64];
+    const ClimateLimits &L = s_cm_draft;
+
+    if (L.synced) {
+        const char *phaseStr = L.day_target ? "Tag" : "Nacht";
+        if (L.day_start[0] && L.day_end[0]) {
+            snprintf(buf, sizeof(buf), "Aktiv: %s · Licht %s–%s", phaseStr, L.day_start, L.day_end);
+        } else {
+            snprintf(buf, sizeof(buf), "Aktiv: %s · MarsPro Sync", phaseStr);
+        }
+    } else {
+        snprintf(buf, sizeof(buf), "Ziel- & Alarmwerte (Standard)");
+    }
+    lv_label_set_text(s_cm_lbl_sub, buf);
+
+    // Panel 0: TEMP
+    snprintf(buf, sizeof(buf), "%d °C", (int)L.temp_day);
+    lv_label_set_text(s_cm_lbl_temp[0], buf);
+    snprintf(buf, sizeof(buf), "%d °C", (int)L.temp_night);
+    lv_label_set_text(s_cm_lbl_temp[1], buf);
+    snprintf(buf, sizeof(buf), "+/-%d °C", (int)L.temp_deadband);
+    lv_label_set_text(s_cm_lbl_temp[2], buf);
+    snprintf(buf, sizeof(buf), "%d °C", (int)L.alarm_temp_min);
+    lv_label_set_text(s_cm_lbl_temp[3], buf);
+    snprintf(buf, sizeof(buf), "%d °C", (int)L.alarm_temp_max);
+    lv_label_set_text(s_cm_lbl_temp[4], buf);
+
+    // Panel 1: RLF
+    snprintf(buf, sizeof(buf), "%d %%", (int)L.humi_day);
+    lv_label_set_text(s_cm_lbl_humi[0], buf);
+    snprintf(buf, sizeof(buf), "%d %%", (int)L.humi_night);
+    lv_label_set_text(s_cm_lbl_humi[1], buf);
+    snprintf(buf, sizeof(buf), "+/-%d %%", (int)L.humi_deadband);
+    lv_label_set_text(s_cm_lbl_humi[2], buf);
+    snprintf(buf, sizeof(buf), "%d %%", (int)L.alarm_humi_min);
+    lv_label_set_text(s_cm_lbl_humi[3], buf);
+    snprintf(buf, sizeof(buf), "%d %%", (int)L.alarm_humi_max);
+    lv_label_set_text(s_cm_lbl_humi[4], buf);
+
+    // Panel 2: VPD
+    snprintf(buf, sizeof(buf), "%.1f kPa", L.alarm_vpd_min);
+    lv_label_set_text(s_cm_lbl_vpd_min, buf);
+    snprintf(buf, sizeof(buf), "%.1f kPa", L.alarm_vpd_max);
+    lv_label_set_text(s_cm_lbl_vpd_max, buf);
+}
+
+static void openClimateModal(uint8_t tab) {
+    s_cm_draft = g_state.limits;
+    setClimateModalTab(tab);
+    refreshClimateModalValues();
+    lv_obj_clear_flag(s_climate_modal, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(s_climate_modal);
+}
+
+static void onKpiCardClick(lv_event_t *e) {
+    uint8_t tab = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
+    openClimateModal(tab);
+}
+
+static void onOpenLimitsFromKlima(lv_event_t * /*e*/) {
+    openClimateModal(s_chart_metric);
+}
+
+static void onClimateModalTab(lv_event_t *e) {
+    uint8_t tab = (uint8_t)(uintptr_t)lv_event_get_user_data(e);
+    setClimateModalTab(tab);
+}
+
+static void onClimateModalClose(lv_event_t * /*e*/) {
+    lv_obj_add_flag(s_climate_modal, LV_OBJ_FLAG_HIDDEN);
+}
+
+static int8_t clampInt8(int v, int lo, int hi) {
+    if (v < lo) return (int8_t)lo;
+    if (v > hi) return (int8_t)hi;
+    return (int8_t)v;
+}
+
+static void onClimateFieldStep(lv_event_t *e) {
+    uintptr_t packed = (uintptr_t)lv_event_get_user_data(e);
+    uint8_t fieldId = (uint8_t)(packed >> 8);
+    int8_t delta = (int8_t)(packed & 0xFF);
+
+    ClimateLimits &L = s_cm_draft;
+    switch (fieldId) {
+        case 0: L.temp_day = clampInt8((int)L.temp_day + delta, 10, 40); break;
+        case 1: L.temp_night = clampInt8((int)L.temp_night + delta, 10, 40); break;
+        case 2: L.temp_deadband = clampInt8((int)L.temp_deadband + delta, 1, 10); break;
+        case 3:
+            L.alarm_temp_min = clampInt8((int)L.alarm_temp_min + delta, 0, 50);
+            if (L.alarm_temp_min > L.alarm_temp_max) L.alarm_temp_max = L.alarm_temp_min;
+            break;
+        case 4:
+            L.alarm_temp_max = clampInt8((int)L.alarm_temp_max + delta, 0, 50);
+            if (L.alarm_temp_max < L.alarm_temp_min) L.alarm_temp_min = L.alarm_temp_max;
+            break;
+        case 5: L.humi_day = clampInt8((int)L.humi_day + delta, 20, 95); break;
+        case 6: L.humi_night = clampInt8((int)L.humi_night + delta, 20, 95); break;
+        case 7: L.humi_deadband = clampInt8((int)L.humi_deadband + delta, 1, 20); break;
+        case 8:
+            L.alarm_humi_min = clampInt8((int)L.alarm_humi_min + delta, 0, 100);
+            if (L.alarm_humi_min > L.alarm_humi_max) L.alarm_humi_max = L.alarm_humi_min;
+            break;
+        case 9:
+            L.alarm_humi_max = clampInt8((int)L.alarm_humi_max + delta, 0, 100);
+            if (L.alarm_humi_max < L.alarm_humi_min) L.alarm_humi_min = L.alarm_humi_max;
+            break;
+        case 10: {
+            float next = roundf((L.alarm_vpd_min + delta * 0.1f) * 10.0f) / 10.0f;
+            if (next < 0.0f) next = 0.0f;
+            if (next > 3.0f) next = 3.0f;
+            L.alarm_vpd_min = next;
+            if (L.alarm_vpd_min > L.alarm_vpd_max) L.alarm_vpd_max = L.alarm_vpd_min;
+            break;
+        }
+        case 11: {
+            float next = roundf((L.alarm_vpd_max + delta * 0.1f) * 10.0f) / 10.0f;
+            if (next < 0.0f) next = 0.0f;
+            if (next > 3.0f) next = 3.0f;
+            L.alarm_vpd_max = next;
+            if (L.alarm_vpd_max < L.alarm_vpd_min) L.alarm_vpd_min = L.alarm_vpd_max;
+            break;
+        }
+        default:
+            return;
+    }
+    refreshClimateModalValues();
+}
+
+static void onClimateModalSave(lv_event_t * /*e*/) {
+    g_state.limits = s_cm_draft;
+    g_state.dirty_climate = true;
+    g_state.dirty_history = true;
+    MqttBridge::sendClimateLimits();
+    lv_obj_add_flag(s_climate_modal, LV_OBJ_FLAG_HIDDEN);
 }
 
 // =============================================================================
@@ -602,6 +868,24 @@ static void onChartDrawPartBegin(lv_event_t *e) {
         lv_point_t p1 = {x0, yGoodBot};
         lv_point_t p2 = {(lv_coord_t)(x0 + w - 1), yGoodBot};
         lv_draw_line(dsc->draw_ctx, &lim_dsc, &p1, &p2);
+    }
+
+    // Crisp horizontal target line for active MarsPro Temp / RLF target
+    if (s_chart_has_target && s_chart_target_val >= s_chart_y_min && s_chart_target_val <= s_chart_y_max) {
+        int32_t tgtOff = ((int32_t)(s_chart_target_val - s_chart_y_min) * h) / spanY;
+        lv_coord_t yTgt = y0 + h - (lv_coord_t)tgtOff;
+        if (yTgt > y0 && yTgt < yEnd) {
+            lv_draw_line_dsc_t tgt_dsc;
+            lv_draw_line_dsc_init(&tgt_dsc);
+            tgt_dsc.color = metricColor(s_chart_metric);
+            tgt_dsc.width = 1;
+            tgt_dsc.opa = LV_OPA_80;
+            tgt_dsc.dash_width = 4;
+            tgt_dsc.dash_gap = 4;
+            lv_point_t p1 = {x0, yTgt};
+            lv_point_t p2 = {(lv_coord_t)(x0 + w - 1), yTgt};
+            lv_draw_line(dsc->draw_ctx, &tgt_dsc, &p1, &p2);
+        }
     }
 }
 
@@ -804,19 +1088,33 @@ static void buildBottomTabs(lv_obj_t *parent) {
 }
 
 static void buildTabZelt(lv_obj_t *page) {
-    // 1. Top KPI Row: TEMP · RLF · VPD (y=4..88)
+    // 1. Top KPI Row: TEMP · RLF · VPD (y=4..88) — tappable to edit MarsPro thresholds!
     const char *kpiTitles[3] = {"TEMP °C", "RLF %", "VPD kPa"};
     lv_obj_t **kpiTargets[3] = {&s_lbl_temp, &s_lbl_rh, &s_lbl_vpd};
     lv_color_t kpiColors[3] = {cText(), cText(), cLime()};
 
     for (uint8_t i = 0; i < 3; ++i) {
-        lv_obj_t *card = makeCard(page, 7 + i * 158, 4, 150, 84, 12);
+        lv_obj_t *card = lv_btn_create(page);
+        lv_obj_set_pos(card, 7 + i * 158, 4);
+        lv_obj_set_size(card, 150, 84);
+        lv_obj_set_style_bg_color(card, cCard(), 0);
+        lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(card, cCardAlt(), LV_STATE_PRESSED);
+        lv_obj_set_style_border_color(card, cBorder(), 0);
+        lv_obj_set_style_border_width(card, 1, 0);
+        lv_obj_set_style_radius(card, 12, 0);
+        lv_obj_set_style_shadow_width(card, 0, 0);
+        lv_obj_set_style_pad_all(card, 0, 0);
+        lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_event_cb(card, onKpiCardClick, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+        s_card_kpi[i] = card;
 
         lv_obj_t *lblTitle = lv_label_create(card);
         lv_label_set_text(lblTitle, kpiTitles[i]);
         lv_obj_set_style_text_font(lblTitle, &bw_font_14, 0);
         lv_obj_set_style_text_color(lblTitle, cDim(), 0);
         lv_obj_align(lblTitle, LV_ALIGN_TOP_MID, 0, 8);
+        s_lbl_kpi_title[i] = lblTitle;
 
         lv_obj_t *lblVal = lv_label_create(card);
         lv_label_set_text(lblVal, "--");
@@ -840,13 +1138,18 @@ static void buildTabZelt(lv_obj_t *page) {
 
     // Strain legend bar inside tent frame
     s_lbl_legend_a = lv_label_create(tent);
-    lv_label_set_text(s_lbl_legend_a, "• P1–P3 Sorte A");
+    lv_label_set_text(s_lbl_legend_a, "• Sorte A");
+    lv_label_set_long_mode(s_lbl_legend_a, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_lbl_legend_a, 218);
     lv_obj_set_style_text_font(s_lbl_legend_a, &bw_font_14, 0);
     lv_obj_set_style_text_color(s_lbl_legend_a, cLime(), 0);
     lv_obj_set_pos(s_lbl_legend_a, 12, 4);
 
     s_lbl_legend_b = lv_label_create(tent);
-    lv_label_set_text(s_lbl_legend_b, "• P4–P6 Sorte B");
+    lv_label_set_text(s_lbl_legend_b, "• Sorte B");
+    lv_label_set_long_mode(s_lbl_legend_b, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_lbl_legend_b, 218);
+    lv_obj_set_style_text_align(s_lbl_legend_b, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_style_text_font(s_lbl_legend_b, &bw_font_14, 0);
     lv_obj_set_style_text_color(s_lbl_legend_b, cViolet(), 0);
     lv_obj_align(s_lbl_legend_b, LV_ALIGN_TOP_RIGHT, -12, 4);
@@ -857,7 +1160,7 @@ static void buildTabZelt(lv_obj_t *page) {
         uint8_t col = i % 3;
         lv_coord_t px = 10 + col * 150;
         lv_coord_t py = 26 + row * 122;
-        lv_color_t strainCol = (i < 3) ? cLime() : cViolet();
+        lv_color_t strainCol = strainColor(g_state.getPotStrainIdx(i));
 
         lv_obj_t *tile = lv_btn_create(tent);
         lv_obj_set_pos(tile, px, py);
@@ -876,8 +1179,10 @@ static void buildTabZelt(lv_obj_t *page) {
         snprintf(idTxt, sizeof(idTxt), "P%u", i + 1);
         lv_obj_t *lblId = lv_label_create(tile);
         lv_label_set_text(lblId, idTxt);
+        lv_label_set_long_mode(lblId, LV_LABEL_LONG_DOT);
+        lv_obj_set_width(lblId, 124);
         lv_obj_set_style_text_font(lblId, &bw_font_16, 0);
-        lv_obj_set_style_text_color(lblId, strainCol, 0);
+        lv_obj_set_style_text_color(lblId, cText(), 0);
         lv_obj_align(lblId, LV_ALIGN_TOP_LEFT, 8, 4);
 
         lv_obj_t *lblBadge = lv_label_create(tile);
@@ -886,14 +1191,17 @@ static void buildTabZelt(lv_obj_t *page) {
         lv_obj_set_style_text_color(lblBadge, cDim(), 0);
         lv_obj_align(lblBadge, LV_ALIGN_TOP_RIGHT, -8, 5);
 
-        // Typographic sub-label above Drain EC value
-        lv_obj_t *lblDrainCap = lv_label_create(tile);
-        lv_label_set_text(lblDrainCap, "DRAIN EC");
-        lv_obj_set_style_text_font(lblDrainCap, &bw_font_14, 0);
-        lv_obj_set_style_text_color(lblDrainCap, cDim(), 0);
-        lv_obj_align(lblDrainCap, LV_ALIGN_TOP_MID, 0, 25);
+        // Strain name label right under the plant name
+        lv_obj_t *lblStrain = lv_label_create(tile);
+        lv_label_set_text(lblStrain, g_state.getPotStrainName(i));
+        lv_label_set_long_mode(lblStrain, LV_LABEL_LONG_DOT);
+        lv_obj_set_width(lblStrain, 126);
+        lv_obj_set_style_text_align(lblStrain, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_style_text_font(lblStrain, &bw_font_14, 0);
+        lv_obj_set_style_text_color(lblStrain, strainCol, 0);
+        lv_obj_align(lblStrain, LV_ALIGN_TOP_MID, 0, 24);
 
-        // Centered flex row for big EC value + baseline-aligned "mS" unit (transparent to touch)
+        // Centered flex row for big EC value + baseline-aligned unit (transparent to touch)
         lv_obj_t *ecRow = lv_obj_create(tile);
         styleNoChrome(ecRow);
         lv_obj_clear_flag(ecRow, LV_OBJ_FLAG_CLICKABLE);
@@ -901,7 +1209,7 @@ static void buildTabZelt(lv_obj_t *page) {
         lv_obj_set_flex_flow(ecRow, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(ecRow, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_column(ecRow, 4, 0);
-        lv_obj_align(ecRow, LV_ALIGN_TOP_MID, 0, 44);
+        lv_obj_align(ecRow, LV_ALIGN_TOP_MID, 0, 45);
 
         lv_obj_t *lblEc = lv_label_create(ecRow);
         lv_label_set_text(lblEc, "--");
@@ -909,11 +1217,10 @@ static void buildTabZelt(lv_obj_t *page) {
         lv_obj_set_style_text_color(lblEc, cText(), 0);
 
         lv_obj_t *lblUnit = lv_label_create(ecRow);
-        lv_label_set_text(lblUnit, "mS");
+        lv_label_set_text(lblUnit, "EC");
         lv_obj_set_style_text_font(lblUnit, &bw_font_14, 0);
         lv_obj_set_style_text_color(lblUnit, cDim(), 0);
         lv_obj_set_style_pad_bottom(lblUnit, 3, 0); // Match bw_font_28 baseline (7 - 4 = 3px)
-        lv_obj_add_flag(lblUnit, LV_OBJ_FLAG_HIDDEN);
 
         lv_obj_t *lblDate = lv_label_create(tile);
         lv_label_set_text(lblDate, "Geg.: --");
@@ -921,16 +1228,16 @@ static void buildTabZelt(lv_obj_t *page) {
         lv_obj_set_style_text_color(lblDate, cDim(), 0);
         lv_obj_align(lblDate, LV_ALIGN_BOTTOM_MID, 0, -5);
 
-        s_pot_tiles[i] = {tile, lblId, lblBadge, lblEc, lblUnit, lblDate};
+        s_pot_tiles[i] = {tile, lblId, lblBadge, lblStrain, lblEc, lblUnit, lblDate};
     }
 }
 
 static void buildTabKlima(lv_obj_t *page) {
-    // 1. Header: 3 Metric Switch Buttons (TEMP | RLF | VPD) + 24h/12h Toggle (y=4..42)
+    // 1. Header: 3 Metric Switch Buttons (TEMP | RLF | VPD) + 24h/12h Toggle + LIMITS Popup Button (y=4..42)
     const char *mLabels[3] = {"TEMP", "RLF", "VPD"};
     for (uint8_t i = 0; i < 3; ++i) {
         s_btn_metric[i] = makeButton(
-            page, 7 + i * 104, 4, 98, 38,
+            page, 7 + i * 84, 4, 78, 38,
             mLabels[i], &bw_font_16,
             (i == 0) ? cLime() : cCard(),
             (i == 0) ? cBg() : cDim(),
@@ -940,11 +1247,14 @@ static void buildTabKlima(lv_obj_t *page) {
         lv_obj_add_event_cb(s_btn_metric[i], onChartMetricSelect, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
     }
 
-    s_btn_24h = makeButton(page, 329, 4, 68, 38, "24h", &bw_font_16, cCardAlt(), cText(), cText(), 2, 9);
+    s_btn_24h = makeButton(page, 261, 4, 54, 38, "24h", &bw_font_14, cCardAlt(), cText(), cText(), 2, 9);
     lv_obj_add_event_cb(s_btn_24h, onChartSpanToggle, LV_EVENT_CLICKED, (void *)0);
 
-    s_btn_12h = makeButton(page, 403, 4, 70, 38, "12h", &bw_font_16, cCard(), cDim(), cBorder(), 1, 9);
+    s_btn_12h = makeButton(page, 321, 4, 54, 38, "12h", &bw_font_14, cCard(), cDim(), cBorder(), 1, 9);
     lv_obj_add_event_cb(s_btn_12h, onChartSpanToggle, LV_EVENT_CLICKED, (void *)1);
+
+    lv_obj_t *btnLimits = makeButton(page, 383, 4, 90, 38, "LIMITS", &bw_font_16, cCardAlt(), cLime(), cLime(), 2, 9);
+    lv_obj_add_event_cb(btnLimits, onOpenLimitsFromKlima, LV_EVENT_CLICKED, nullptr);
 
     // 2. Chart Card with single-metric header, 5 Y-axis ticks, native lv_chart & 5 X-axis ticks (y=48..272, h=224)
     lv_obj_t *chartCard = makeCard(page, 7, 48, 466, 224, 12);
@@ -1264,7 +1574,7 @@ static void buildPotModal(lv_obj_t *parent) {
     // Header (y=10..52)
     s_pm_badge_id = lv_obj_create(dlg);
     lv_obj_set_pos(s_pm_badge_id, 12, 10);
-    lv_obj_set_size(s_pm_badge_id, 52, 40);
+    lv_obj_set_size(s_pm_badge_id, 50, 42);
     lv_obj_set_style_bg_color(s_pm_badge_id, cLime(), 0);
     lv_obj_set_style_bg_opa(s_pm_badge_id, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(s_pm_badge_id, 0, 0);
@@ -1276,13 +1586,44 @@ static void buildPotModal(lv_obj_t *parent) {
     lv_obj_set_style_text_color(s_pm_lbl_id, cBg(), 0);
     lv_obj_center(s_pm_lbl_id);
 
-    s_pm_lbl_strain = lv_label_create(dlg);
-    lv_label_set_text(s_pm_lbl_strain, "Sorte A");
-    lv_obj_set_style_text_font(s_pm_lbl_strain, &bw_font_20, 0);
-    lv_obj_set_style_text_color(s_pm_lbl_strain, cText(), 0);
-    lv_obj_set_pos(s_pm_lbl_strain, 74, 18);
+    // Tappable Plant Name & Strain Header Button (opens SORTE selector tab)
+    s_pm_btn_strain = lv_btn_create(dlg);
+    lv_obj_set_pos(s_pm_btn_strain, 68, 10);
+    lv_obj_set_size(s_pm_btn_strain, 320, 42);
+    lv_obj_set_style_bg_color(s_pm_btn_strain, cCard(), 0);
+    lv_obj_set_style_bg_opa(s_pm_btn_strain, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(s_pm_btn_strain, cCardAlt(), LV_STATE_PRESSED);
+    lv_obj_set_style_border_color(s_pm_btn_strain, cLime(), 0);
+    lv_obj_set_style_border_width(s_pm_btn_strain, 1, 0);
+    lv_obj_set_style_radius(s_pm_btn_strain, 10, 0);
+    lv_obj_set_style_shadow_width(s_pm_btn_strain, 0, 0);
+    lv_obj_set_style_pad_all(s_pm_btn_strain, 0, 0);
+    lv_obj_add_event_cb(s_pm_btn_strain, onPotModalSwitchMode, LV_EVENT_CLICKED, (void *)2);
 
-    lv_obj_t *btnClose = makeButton(dlg, 396, 10, 52, 40, "×", &bw_font_28, cCard(), cText(), cBorder(), 1, 10);
+    s_pm_lbl_pot_name = lv_label_create(s_pm_btn_strain);
+    lv_label_set_text(s_pm_lbl_pot_name, "");
+    lv_label_set_long_mode(s_pm_lbl_pot_name, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_pm_lbl_pot_name, 224);
+    lv_obj_set_style_text_font(s_pm_lbl_pot_name, &bw_font_16, 0);
+    lv_obj_set_style_text_color(s_pm_lbl_pot_name, cText(), 0);
+    lv_obj_align(s_pm_lbl_pot_name, LV_ALIGN_TOP_LEFT, 10, 2);
+    lv_obj_add_flag(s_pm_lbl_pot_name, LV_OBJ_FLAG_HIDDEN);
+
+    s_pm_lbl_strain = lv_label_create(s_pm_btn_strain);
+    lv_label_set_text(s_pm_lbl_strain, "Sorte A");
+    lv_label_set_long_mode(s_pm_lbl_strain, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_pm_lbl_strain, 224);
+    lv_obj_set_style_text_font(s_pm_lbl_strain, &bw_font_16, 0);
+    lv_obj_set_style_text_color(s_pm_lbl_strain, cLime(), 0);
+    lv_obj_align(s_pm_lbl_strain, LV_ALIGN_LEFT_MID, 10, 0);
+
+    lv_obj_t *lblChangeStrain = lv_label_create(s_pm_btn_strain);
+    lv_label_set_text(lblChangeStrain, "SORTE >");
+    lv_obj_set_style_text_font(lblChangeStrain, &bw_font_14, 0);
+    lv_obj_set_style_text_color(lblChangeStrain, cDim(), 0);
+    lv_obj_align(lblChangeStrain, LV_ALIGN_RIGHT_MID, -10, 0);
+
+    lv_obj_t *btnClose = makeButton(dlg, 394, 10, 54, 42, "×", &bw_font_28, cCard(), cText(), cBorder(), 1, 10);
     lv_obj_add_event_cb(btnClose, onPotModalClose, LV_EVENT_CLICKED, nullptr);
 
     // Topped row (y=60..118)
@@ -1300,12 +1641,15 @@ static void buildPotModal(lv_obj_t *parent) {
     );
     lv_obj_add_event_cb(btnTop, onPotModalTopped, LV_EVENT_CLICKED, nullptr);
 
-    // Mode Switcher: WASSER / DRAIN (y=126..172)
-    s_pm_btn_water_tab = makeButton(dlg, 12, 126, 212, 46, "WASSER", &bw_font_20, cLime(), cBg(), cLime(), 1, 10);
+    // Mode Switcher: WASSER / DRAIN / SORTE (y=126..172)
+    s_pm_btn_water_tab = makeButton(dlg, 12, 126, 139, 46, "WASSER", &bw_font_16, cLime(), cBg(), cLime(), 1, 10);
     lv_obj_add_event_cb(s_pm_btn_water_tab, onPotModalSwitchMode, LV_EVENT_CLICKED, (void *)0);
 
-    s_pm_btn_drain_tab = makeButton(dlg, 234, 126, 212, 46, "DRAIN", &bw_font_20, cCard(), cDim(), cBorder(), 1, 10);
+    s_pm_btn_drain_tab = makeButton(dlg, 159, 126, 140, 46, "DRAIN", &bw_font_16, cCard(), cDim(), cBorder(), 1, 10);
     lv_obj_add_event_cb(s_pm_btn_drain_tab, onPotModalSwitchMode, LV_EVENT_CLICKED, (void *)1);
+
+    s_pm_btn_strain_tab = makeButton(dlg, 307, 126, 139, 46, "SORTE", &bw_font_16, cCard(), cDim(), cBorder(), 1, 10);
+    lv_obj_add_event_cb(s_pm_btn_strain_tab, onPotModalSwitchMode, LV_EVENT_CLICKED, (void *)2);
 
     // ---- Panel A: WASSER (y=180..394, h=214) ----
     s_pm_panel_water = lv_obj_create(dlg);
@@ -1415,6 +1759,40 @@ static void buildPotModal(lv_obj_t *parent) {
         lv_obj_add_event_cb(b, onDrainPhStep, LV_EVENT_CLICKED, (void *)(intptr_t)steps[i]);
     }
 
+    // ---- Panel C: SORTE (y=180..394, h=214) ----
+    s_pm_panel_strain = lv_obj_create(dlg);
+    lv_obj_set_pos(s_pm_panel_strain, 12, 180);
+    lv_obj_set_size(s_pm_panel_strain, 434, 214);
+    styleNoChrome(s_pm_panel_strain);
+    lv_obj_add_flag(s_pm_panel_strain, LV_OBJ_FLAG_HIDDEN);
+
+    for (uint8_t i = 0; i < MAX_STRAINS; ++i) {
+        uint8_t col = i % 2;
+        uint8_t row = i / 2;
+        lv_obj_t *b = makeButton(
+            s_pm_panel_strain,
+            col * 222, row * 54, 212, 48,
+            "", &bw_font_16,
+            cCard(), cText(), strainColor(i), 2, 10
+        );
+        lv_obj_t *lbl = lv_obj_get_child(b, 0);
+        lv_label_set_long_mode(lbl, LV_LABEL_LONG_DOT);
+        lv_obj_set_width(lbl, 196);
+        lv_obj_set_style_text_align(lbl, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_add_event_cb(b, onPotModalStrainSelect, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+        lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
+
+        s_pm_strain_btns[i] = b;
+        s_pm_strain_lbls[i] = lbl;
+        s_pm_btn_strain_slot[i] = i;
+    }
+
+    s_pm_lbl_strain_hint = lv_label_create(s_pm_panel_strain);
+    lv_label_set_text(s_pm_lbl_strain_hint, "Sorten bearbeiten: http://" MDNS_HOSTNAME ".local/plants");
+    lv_obj_set_style_text_font(s_pm_lbl_strain_hint, &bw_font_14, 0);
+    lv_obj_set_style_text_color(s_pm_lbl_strain_hint, cDim(), 0);
+    lv_obj_align(s_pm_lbl_strain_hint, LV_ALIGN_BOTTOM_MID, 0, -4);
+
     // Footer: Fetter OK Button (y=402..452)
     s_pm_btn_ok = makeButton(dlg, 12, 400, 434, 50, "OK · SPEICHERN", &bw_font_20, cLime(), cBg(), cLime(), 1, 12);
     lv_obj_add_event_cb(s_pm_btn_ok, onPotModalOk, LV_EVENT_CLICKED, nullptr);
@@ -1508,20 +1886,164 @@ static void buildInfoModal(lv_obj_t *parent) {
     lv_obj_add_event_cb(btnOk, onInfoClose, LV_EVENT_CLICKED, nullptr);
 }
 
+static void addStepBtnEvents(lv_obj_t *btn, uintptr_t payload) {
+    lv_obj_add_event_cb(btn, onClimateFieldStep, LV_EVENT_SHORT_CLICKED, (void *)payload);
+    lv_obj_add_event_cb(btn, onClimateFieldStep, LV_EVENT_LONG_PRESSED, (void *)payload);
+    lv_obj_add_event_cb(btn, onClimateFieldStep, LV_EVENT_LONG_PRESSED_REPEAT, (void *)payload);
+}
+
+static lv_obj_t *buildLimitRow(lv_obj_t *parent, lv_coord_t y, const char *title,
+                               lv_color_t accent, uint8_t fieldId) {
+    lv_obj_t *row = makeCard(parent, 0, y, 434, 52, 10);
+
+    lv_obj_t *lblTitle = lv_label_create(row);
+    lv_label_set_text(lblTitle, title);
+    lv_obj_set_style_text_font(lblTitle, &bw_font_16, 0);
+    lv_obj_set_style_text_color(lblTitle, (accent.full == cViolet().full) ? cViolet() : cText(), 0);
+    lv_obj_align(lblTitle, LV_ALIGN_LEFT_MID, 12, 0);
+
+    lv_obj_t *btnMin = makeButton(row, 188, 5, 68, 42, "-", &bw_font_28, cCardAlt(), cText(), cBorder(), 1, 10);
+    addStepBtnEvents(btnMin, encodeLimitStep(fieldId, -1));
+
+    lv_obj_t *lblVal = lv_label_create(row);
+    lv_label_set_text(lblVal, "--");
+    lv_obj_set_width(lblVal, 96);
+    lv_obj_set_style_text_align(lblVal, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(lblVal, &bw_font_20, 0);
+    lv_obj_set_style_text_color(lblVal, accent, 0);
+    lv_obj_align(lblVal, LV_ALIGN_LEFT_MID, 258, 0);
+
+    lv_obj_t *btnPlus = makeButton(row, 356, 5, 68, 42, "+", &bw_font_28, cCardAlt(), cText(), cBorder(), 1, 10);
+    addStepBtnEvents(btnPlus, encodeLimitStep(fieldId, +1));
+
+    return lblVal;
+}
+
+static void buildClimateModal(lv_obj_t *parent) {
+    s_climate_modal = lv_obj_create(parent);
+    lv_obj_set_pos(s_climate_modal, 0, 0);
+    lv_obj_set_size(s_climate_modal, SCREEN_WIDTH, SCREEN_HEIGHT);
+    lv_obj_set_style_bg_color(s_climate_modal, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(s_climate_modal, LV_OPA_80, 0);
+    lv_obj_set_style_border_width(s_climate_modal, 0, 0);
+    lv_obj_set_style_radius(s_climate_modal, 0, 0);
+    lv_obj_set_style_pad_all(s_climate_modal, 0, 0);
+    lv_obj_clear_flag(s_climate_modal, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_climate_modal, LV_OBJ_FLAG_HIDDEN);
+
+    lv_obj_t *dlg = lv_obj_create(s_climate_modal);
+    lv_obj_set_size(dlg, 462, 462);
+    lv_obj_center(dlg);
+    lv_obj_set_style_bg_color(dlg, cBg(), 0);
+    lv_obj_set_style_bg_opa(dlg, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(dlg, cBorder(), 0);
+    lv_obj_set_style_border_width(dlg, 2, 0);
+    lv_obj_set_style_radius(dlg, 16, 0);
+    lv_obj_set_style_pad_all(dlg, 0, 0);
+    lv_obj_clear_flag(dlg, LV_OBJ_FLAG_SCROLLABLE);
+
+    // Header (y=10..52)
+    lv_obj_t *title = lv_label_create(dlg);
+    lv_label_set_text(title, "MARSPRO LIMITS");
+    lv_obj_set_style_text_font(title, &bw_font_20, 0);
+    lv_obj_set_style_text_color(title, cLime(), 0);
+    lv_obj_set_pos(title, 14, 10);
+
+    s_cm_lbl_sub = lv_label_create(dlg);
+    lv_label_set_text(s_cm_lbl_sub, "Ziel- & Alarmwerte");
+    lv_obj_set_style_text_font(s_cm_lbl_sub, &bw_font_14, 0);
+    lv_obj_set_style_text_color(s_cm_lbl_sub, cDim(), 0);
+    lv_obj_set_pos(s_cm_lbl_sub, 14, 34);
+
+    lv_obj_t *btnClose = makeButton(dlg, 394, 10, 54, 42, "×", &bw_font_28, cCard(), cText(), cBorder(), 1, 10);
+    lv_obj_add_event_cb(btnClose, onClimateModalClose, LV_EVENT_CLICKED, nullptr);
+
+    // 3 Metric Tabs: TEMP | RLF | VPD (y=58..100)
+    const char *tLbls[3] = {"TEMP", "RLF", "VPD"};
+    const lv_coord_t tX[3] = {12, 159, 307};
+    const lv_coord_t tW[3] = {139, 140, 139};
+    for (uint8_t i = 0; i < 3; ++i) {
+        s_cm_tab_btns[i] = makeButton(dlg, tX[i], 58, tW[i], 42, tLbls[i], &bw_font_16, cCard(), cDim(), cBorder(), 1, 10);
+        lv_obj_add_event_cb(s_cm_tab_btns[i], onClimateModalTab, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
+
+        s_cm_panels[i] = lv_obj_create(dlg);
+        lv_obj_set_pos(s_cm_panels[i], 12, 108);
+        lv_obj_set_size(s_cm_panels[i], 434, 286);
+        styleNoChrome(s_cm_panels[i]);
+        lv_obj_add_flag(s_cm_panels[i], LV_OBJ_FLAG_HIDDEN);
+    }
+
+    // Panel 0: TEMP (5 rows: Tag, Nacht, Deadband, Alarm Min, Alarm Max)
+    const char *tempRows[5] = {"ZIEL TAG", "ZIEL NACHT", "DEADBAND (+/-)", "ALARM MIN", "ALARM MAX"};
+    for (uint8_t r = 0; r < 5; ++r) {
+        lv_color_t acc = (r < 3) ? cLime() : cViolet();
+        s_cm_lbl_temp[r] = buildLimitRow(s_cm_panels[0], r * 58, tempRows[r], acc, r);
+    }
+
+    // Panel 1: RLF (5 rows: Tag, Nacht, Deadband, Alarm Min, Alarm Max)
+    for (uint8_t r = 0; r < 5; ++r) {
+        lv_color_t acc = (r < 3) ? cCyan() : cViolet();
+        s_cm_lbl_humi[r] = buildLimitRow(s_cm_panels[1], r * 58, tempRows[r], acc, (uint8_t)(5 + r));
+    }
+
+    // Panel 2: VPD (2 big cards: Alarm Min & Alarm Max with -0.5/-0.1/+0.1/+0.5)
+    const int8_t vpdSteps[4] = {-5, -1, 1, 5};
+    const char *vpdStepLbls[4] = {"-0.5", "-0.1", "+0.1", "+0.5"};
+    const char *vpdTitles[2] = {"ALARM VPD MIN", "ALARM VPD MAX"};
+    lv_obj_t **vpdTargets[2] = {&s_cm_lbl_vpd_min, &s_cm_lbl_vpd_max};
+
+    for (uint8_t b = 0; b < 2; ++b) {
+        lv_obj_t *box = makeCard(s_cm_panels[2], 0, 6 + b * 118, 434, 108, 12);
+        lv_obj_t *lblT = lv_label_create(box);
+        lv_label_set_text(lblT, vpdTitles[b]);
+        lv_obj_set_style_text_font(lblT, &bw_font_14, 0);
+        lv_obj_set_style_text_color(lblT, cDim(), 0);
+        lv_obj_set_pos(lblT, 14, 14);
+
+        lv_obj_t *lblV = lv_label_create(box);
+        lv_label_set_text(lblV, "0.8 kPa");
+        lv_obj_set_style_text_font(lblV, &bw_font_28, 0);
+        lv_obj_set_style_text_color(lblV, cViolet(), 0);
+        lv_obj_align(lblV, LV_ALIGN_TOP_RIGHT, -14, 6);
+        *vpdTargets[b] = lblV;
+
+        for (int i = 0; i < 4; ++i) {
+            lv_obj_t *sb = makeButton(
+                box, 10 + i * 105, 50, 98, 48,
+                vpdStepLbls[i], &bw_font_16,
+                cCardAlt(), cText(), cBorder(), 1, 10
+            );
+            addStepBtnEvents(sb, encodeLimitStep((uint8_t)(10 + b), vpdSteps[i]));
+        }
+    }
+
+    lv_obj_t *vpdNote = lv_label_create(s_cm_panels[2]);
+    lv_label_set_text(vpdNote, "MarsPro VPD-Alarmband (0.0 – 3.0 kPa)\nKein VPD-Zielwert – nur Alarm-Korridor");
+    lv_obj_set_style_text_align(vpdNote, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_font(vpdNote, &bw_font_14, 0);
+    lv_obj_set_style_text_color(vpdNote, cDim(), 0);
+    lv_obj_align(vpdNote, LV_ALIGN_BOTTOM_MID, 0, -6);
+
+    // Footer: Save to MarsPro button (y=400..450)
+    s_cm_btn_save = makeButton(dlg, 12, 400, 434, 50, "SPEICHERN · MARSPRO", &bw_font_20, cLime(), cBg(), cLime(), 1, 12);
+    lv_obj_add_event_cb(s_cm_btn_save, onClimateModalSave, LV_EVENT_CLICKED, nullptr);
+}
+
 // =============================================================================
 // Data -> UI Refresh Functions
 // =============================================================================
 static void refreshChartHeader() {
     char buf[64];
     lv_color_t accent = metricColor(s_chart_metric);
+    const ClimateLimits &L = g_state.limits;
     bool isBad = false;
 
     if (s_chart_metric == 0) {
         if (g_state.climate_valid) {
-            if (g_state.temp_c > CLIMATE_TEMP_GOOD_MAX) {
+            if (g_state.temp_c > (float)L.alarm_temp_max) {
                 isBad = true;
                 snprintf(buf, sizeof(buf), "TEMP  %.1f °C  ZU WARM", g_state.temp_c);
-            } else if (g_state.temp_c < CLIMATE_TEMP_GOOD_MIN) {
+            } else if (g_state.temp_c < (float)L.alarm_temp_min) {
                 isBad = true;
                 snprintf(buf, sizeof(buf), "TEMP  %.1f °C  ZU KALT", g_state.temp_c);
             } else {
@@ -1532,10 +2054,10 @@ static void refreshChartHeader() {
         }
     } else if (s_chart_metric == 1) {
         if (g_state.climate_valid) {
-            if (g_state.humidity_pct > CLIMATE_RH_GOOD_MAX) {
+            if (g_state.humidity_pct > (float)L.alarm_humi_max) {
                 isBad = true;
                 snprintf(buf, sizeof(buf), "RLF  %.0f %%  ZU FEUCHT", g_state.humidity_pct);
-            } else if (g_state.humidity_pct < CLIMATE_RH_GOOD_MIN) {
+            } else if (g_state.humidity_pct < (float)L.alarm_humi_min) {
                 isBad = true;
                 snprintf(buf, sizeof(buf), "RLF  %.0f %%  ZU TROCKEN", g_state.humidity_pct);
             } else {
@@ -1546,10 +2068,10 @@ static void refreshChartHeader() {
         }
     } else {
         if (g_state.climate_valid) {
-            if (g_state.vpd_kpa > CLIMATE_VPD_GOOD_MAX) {
+            if (g_state.vpd_kpa > L.alarm_vpd_max + 0.005f) {
                 isBad = true;
                 snprintf(buf, sizeof(buf), "VPD  %.2f kPa  ZU HOCH", g_state.vpd_kpa);
-            } else if (g_state.vpd_kpa < CLIMATE_VPD_GOOD_MIN) {
+            } else if (g_state.vpd_kpa < L.alarm_vpd_min - 0.005f) {
                 isBad = true;
                 snprintf(buf, sizeof(buf), "VPD  %.2f kPa  ZU TIEF", g_state.vpd_kpa);
             } else {
@@ -1566,19 +2088,41 @@ static void refreshChartHeader() {
 
 static void refreshClimate() {
     char buf[64];
+    const ClimateLimits &L = g_state.limits;
 
     snprintf(buf, sizeof(buf), "BLÜTENWERK · W%u", g_state.grow_week);
     lv_label_set_text(s_lbl_week, buf);
 
+    // Show active MarsPro targets & VPD alarm band on ZELT KPI cards
+    snprintf(buf, sizeof(buf), "TEMP · %d°", (int)g_state.activeTargetTemp());
+    lv_label_set_text(s_lbl_kpi_title[0], buf);
+    snprintf(buf, sizeof(buf), "RLF · %d%%", (int)g_state.activeTargetHumi());
+    lv_label_set_text(s_lbl_kpi_title[1], buf);
+    snprintf(buf, sizeof(buf), "VPD %.1f–%.1f", L.alarm_vpd_min, L.alarm_vpd_max);
+    lv_label_set_text(s_lbl_kpi_title[2], buf);
+
     if (g_state.climate_valid) {
+        bool tempAlarm = (g_state.temp_c < (float)L.alarm_temp_min || g_state.temp_c > (float)L.alarm_temp_max);
+        bool rhAlarm   = (g_state.humidity_pct < (float)L.alarm_humi_min || g_state.humidity_pct > (float)L.alarm_humi_max);
+        bool vpdAlarm  = (g_state.vpd_kpa < L.alarm_vpd_min - 0.005f || g_state.vpd_kpa > L.alarm_vpd_max + 0.005f);
+
         snprintf(buf, sizeof(buf), "%.1f°", g_state.temp_c);
         lv_label_set_text(s_lbl_temp, buf);
+        lv_obj_set_style_text_color(s_lbl_temp, tempAlarm ? cWarn() : cText(), 0);
+        lv_obj_set_style_border_color(s_card_kpi[0], tempAlarm ? cWarn() : cBorder(), 0);
+        lv_obj_set_style_border_width(s_card_kpi[0], tempAlarm ? 2 : 1, 0);
 
         snprintf(buf, sizeof(buf), "%.0f%%", g_state.humidity_pct);
         lv_label_set_text(s_lbl_rh, buf);
+        lv_obj_set_style_text_color(s_lbl_rh, rhAlarm ? cWarn() : cText(), 0);
+        lv_obj_set_style_border_color(s_card_kpi[1], rhAlarm ? cWarn() : cBorder(), 0);
+        lv_obj_set_style_border_width(s_card_kpi[1], rhAlarm ? 2 : 1, 0);
 
         snprintf(buf, sizeof(buf), "%.2f", g_state.vpd_kpa);
         lv_label_set_text(s_lbl_vpd, buf);
+        lv_obj_set_style_text_color(s_lbl_vpd, vpdAlarm ? cWarn() : cLime(), 0);
+        lv_obj_set_style_border_color(s_card_kpi[2], vpdAlarm ? cWarn() : cBorder(), 0);
+        lv_obj_set_style_border_width(s_card_kpi[2], vpdAlarm ? 2 : 1, 0);
 
         snprintf(buf, sizeof(buf), "%u %%", g_state.exhaust_pct);
         lv_label_set_text(s_lbl_exhaust_val, buf);
@@ -1607,6 +2151,7 @@ static void refreshHistory() {
     uint8_t total = g_state.history.count;
     uint8_t span = s_chart_12h ? 12 : 24;
     lv_color_t accent = metricColor(s_chart_metric);
+    const ClimateLimits &L = g_state.limits;
 
     refreshChartHeader();
     lv_chart_set_series_color(s_chart, s_ser_active, accent);
@@ -1636,27 +2181,40 @@ static void refreshHistory() {
         if (v > maxV) maxV = v;
     }
 
-    // Configure Y-axis range & Soll thresholds so the good zone sits centered (middle 50% by default)
+    // Configure Y-axis range & live MarsPro thresholds
     lv_coord_t yMin = 0;
     lv_coord_t yMax = 100;
     lv_coord_t goodMin = 0;
     lv_coord_t goodMax = 100;
+    bool hasTarget = false;
+    lv_coord_t targetVal = 0;
     char yBuf[16];
     char mmBuf[56];
 
     if (s_chart_metric == 0) {
-        // TEMP (°C x10): Soll 20–28°C | default 16..32° (steps 4°), widen 12..36° or 8..40°
-        goodMin = (lv_coord_t)roundf(CLIMATE_TEMP_GOOD_MIN * 10.0f);
-        goodMax = (lv_coord_t)roundf(CLIMATE_TEMP_GOOD_MAX * 10.0f);
+        // TEMP (°C x10): uses live MarsPro alarm_temp_min..max & activeTargetTemp()
+        goodMin = (lv_coord_t)(L.alarm_temp_min * 10);
+        goodMax = (lv_coord_t)(L.alarm_temp_max * 10);
+        hasTarget = true;
+        targetVal = (lv_coord_t)(g_state.activeTargetTemp() * 10);
+
+        float needLo = (copyCount > 0) ? fminf(minV, (float)L.alarm_temp_min) : (float)L.alarm_temp_min;
+        float needHi = (copyCount > 0) ? fmaxf(maxV, (float)L.alarm_temp_max) : (float)L.alarm_temp_max;
         int lo = 16;
         int hi = 32;
-        if (copyCount > 0 && (minV < 12.0f || maxV > 36.0f)) {
+        if (needLo < 12.0f || needHi > 36.0f) {
             lo = 8;
             hi = 40;
-        } else if (copyCount > 0 && (minV < 16.0f || maxV > 32.0f)) {
+        } else if (needLo < 16.0f || needHi > 32.0f) {
             lo = 12;
             hi = 36;
         }
+        if (needLo < (float)lo) lo = ((int)floorf(needLo / 4.0f) - 1) * 4;
+        if (needHi > (float)hi) hi = ((int)ceilf(needHi / 4.0f) + 1) * 4;
+        if (lo < 0) lo = 0;
+        if (hi > 52) hi = 52;
+        if (hi <= lo + 4) hi = lo + 16;
+
         yMin = (lv_coord_t)(lo * 10);
         yMax = (lv_coord_t)(hi * 10);
         for (int i = 0; i < 5; ++i) {
@@ -1667,18 +2225,24 @@ static void refreshHistory() {
             lv_label_set_text(s_lbl_chart_y[i], yBuf);
             lv_obj_set_style_text_color(s_lbl_chart_y[i], tickBad ? cViolet() : cText(), 0);
         }
-        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Soll 20–28° · %.1f–%.1f°", minV, maxV);
-        else snprintf(mmBuf, sizeof(mmBuf), "Soll 20–28°");
+        snprintf(mmBuf, sizeof(mmBuf), "Ziel %d° (+/-%d) · %d–%d°",
+                 (int)g_state.activeTargetTemp(), (int)L.temp_deadband,
+                 (int)L.alarm_temp_min, (int)L.alarm_temp_max);
     } else if (s_chart_metric == 1) {
-        // RLF (%): Soll 50–70% | default 40..80% (steps 10%), widen 20..100% or 0..100%
-        goodMin = (lv_coord_t)roundf(CLIMATE_RH_GOOD_MIN);
-        goodMax = (lv_coord_t)roundf(CLIMATE_RH_GOOD_MAX);
+        // RLF (%): uses live MarsPro alarm_humi_min..max & activeTargetHumi()
+        goodMin = (lv_coord_t)L.alarm_humi_min;
+        goodMax = (lv_coord_t)L.alarm_humi_max;
+        hasTarget = true;
+        targetVal = (lv_coord_t)g_state.activeTargetHumi();
+
+        float needLo = (copyCount > 0) ? fminf(minV, (float)L.alarm_humi_min) : (float)L.alarm_humi_min;
+        float needHi = (copyCount > 0) ? fmaxf(maxV, (float)L.alarm_humi_max) : (float)L.alarm_humi_max;
         int lo = 40;
         int hi = 80;
-        if (copyCount > 0 && minV < 20.0f) {
+        if (needLo < 20.0f) {
             lo = 0;
             hi = 100;
-        } else if (copyCount > 0 && (minV < 40.0f || maxV > 80.0f)) {
+        } else if (needLo < 40.0f || needHi > 80.0f) {
             lo = 20;
             hi = 100;
         }
@@ -1691,18 +2255,23 @@ static void refreshHistory() {
             lv_label_set_text(s_lbl_chart_y[i], yBuf);
             lv_obj_set_style_text_color(s_lbl_chart_y[i], tickBad ? cViolet() : cText(), 0);
         }
-        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Soll 50–70%% · %.0f–%.0f%%", minV, maxV);
-        else snprintf(mmBuf, sizeof(mmBuf), "Soll 50–70%%");
+        snprintf(mmBuf, sizeof(mmBuf), "Ziel %d%% (+/-%d) · %d–%d%%",
+                 (int)g_state.activeTargetHumi(), (int)L.humi_deadband,
+                 (int)L.alarm_humi_min, (int)L.alarm_humi_max);
     } else {
-        // VPD (kPa x100): Soll 0.8–1.4 kPa | default 0.5..1.7 (steps 0.3), widen 0.0..2.4 or 0.0..3.2
-        goodMin = (lv_coord_t)roundf(CLIMATE_VPD_GOOD_MIN * 100.0f);
-        goodMax = (lv_coord_t)roundf(CLIMATE_VPD_GOOD_MAX * 100.0f);
+        // VPD (kPa x100): uses live MarsPro alarm_vpd_min..max
+        goodMin = (lv_coord_t)roundf(L.alarm_vpd_min * 100.0f);
+        goodMax = (lv_coord_t)roundf(L.alarm_vpd_max * 100.0f);
+        hasTarget = false;
+
+        float needLo = (copyCount > 0) ? fminf(minV, L.alarm_vpd_min) : L.alarm_vpd_min;
+        float needHi = (copyCount > 0) ? fmaxf(maxV, L.alarm_vpd_max) : L.alarm_vpd_max;
         int loHund = 50;
         int hiHund = 170;
-        if (copyCount > 0 && maxV > 2.40f) {
+        if (needHi > 2.40f) {
             loHund = 0;
             hiHund = 320;
-        } else if (copyCount > 0 && (minV < 0.50f || maxV > 1.70f)) {
+        } else if (needLo < 0.50f || needHi > 1.70f) {
             loHund = 0;
             hiHund = 240;
         }
@@ -1715,14 +2284,16 @@ static void refreshHistory() {
             lv_label_set_text(s_lbl_chart_y[i], yBuf);
             lv_obj_set_style_text_color(s_lbl_chart_y[i], tickBad ? cViolet() : cText(), 0);
         }
-        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Soll 0.8–1.4 · %.2f–%.2f", minV, maxV);
-        else snprintf(mmBuf, sizeof(mmBuf), "Soll 0.8–1.4 kPa");
+        if (copyCount > 0) snprintf(mmBuf, sizeof(mmBuf), "Alarm %.1f–%.1f · %.2f–%.2f", L.alarm_vpd_min, L.alarm_vpd_max, minV, maxV);
+        else snprintf(mmBuf, sizeof(mmBuf), "Alarm %.1f–%.1f kPa", L.alarm_vpd_min, L.alarm_vpd_max);
     }
 
     s_chart_y_min = yMin;
     s_chart_y_max = yMax;
     s_chart_good_min = goodMin;
     s_chart_good_max = goodMax;
+    s_chart_has_target = hasTarget;
+    s_chart_target_val = targetVal;
 
     lv_label_set_text(s_lbl_chart_minmax, mmBuf);
     lv_chart_set_range(s_chart, LV_CHART_AXIS_PRIMARY_Y, yMin, yMax);
@@ -1764,16 +2335,55 @@ static void refreshHistory() {
 }
 
 static void refreshPots() {
-    char buf[48];
-    snprintf(buf, sizeof(buf), "• P1–P3 %s", g_state.strain_a);
-    lv_label_set_text(s_lbl_legend_a, buf);
-    snprintf(buf, sizeof(buf), "• P4–P6 %s", g_state.strain_b);
-    lv_label_set_text(s_lbl_legend_b, buf);
+    char buf[64];
+
+    // Collect distinct strains currently assigned in the tent for the legend bar
+    uint8_t usedStrains[6];
+    uint8_t usedCount = 0;
+    for (uint8_t i = 0; i < 6; ++i) {
+        uint8_t si = g_state.getPotStrainIdx(i);
+        bool exists = false;
+        for (uint8_t k = 0; k < usedCount; ++k) {
+            if (usedStrains[k] == si) { exists = true; break; }
+        }
+        if (!exists && usedCount < 6) {
+            usedStrains[usedCount++] = si;
+        }
+    }
+
+    if (usedCount >= 1) {
+        snprintf(buf, sizeof(buf), "• %s", g_state.getStrainName(usedStrains[0]));
+        lv_label_set_text(s_lbl_legend_a, buf);
+        lv_obj_set_style_text_color(s_lbl_legend_a, strainColor(usedStrains[0]), 0);
+    }
+    if (usedCount == 2) {
+        snprintf(buf, sizeof(buf), "• %s", g_state.getStrainName(usedStrains[1]));
+        lv_label_set_text(s_lbl_legend_b, buf);
+        lv_obj_set_style_text_color(s_lbl_legend_b, strainColor(usedStrains[1]), 0);
+    } else if (usedCount > 2) {
+        snprintf(buf, sizeof(buf), "%u Sorten · Topf tippen", (unsigned)usedCount);
+        lv_label_set_text(s_lbl_legend_b, buf);
+        lv_obj_set_style_text_color(s_lbl_legend_b, cDim(), 0);
+    } else {
+        lv_label_set_text(s_lbl_legend_b, "Tippen: Sorte & Gießen");
+        lv_obj_set_style_text_color(s_lbl_legend_b, cDim(), 0);
+    }
 
     for (uint8_t i = 0; i < 6; ++i) {
         const PotState &p = g_state.pots[i];
         PotTileWidgets &w = s_pot_tiles[i];
-        lv_color_t strainCol = (i < 3) ? cLime() : cViolet();
+        uint8_t si = g_state.getPotStrainIdx(i);
+        lv_color_t strainCol = strainColor(si);
+
+        // Display custom plant name (or P1..P6)
+        char dispName[PLANT_NAME_LEN];
+        g_state.getPotDisplayName(i, dispName, sizeof(dispName));
+        lv_label_set_text(w.lbl_id, dispName);
+        lv_obj_set_style_text_color(w.lbl_id, cText(), 0);
+
+        // Display assigned strain name in its color
+        lv_label_set_text(w.lbl_strain, g_state.getStrainName(si));
+        lv_obj_set_style_text_color(w.lbl_strain, strainCol, 0);
 
         bool saltAlarm = g_state.isPotSaltAlarm(i);
         bool phAlarm = g_state.isPotPhAlarm(i);
@@ -1791,6 +2401,7 @@ static void refreshPots() {
             snprintf(buf, sizeof(buf), "%.1f", p.drain_ec);
             lv_label_set_text(w.lbl_ec, buf);
             lv_obj_set_style_text_color(w.lbl_ec, saltAlarm ? cWarn() : cText(), 0);
+            lv_label_set_text(w.lbl_unit, "mS");
             lv_obj_set_style_text_color(w.lbl_unit, saltAlarm ? cWarn() : cDim(), 0);
             lv_obj_clear_flag(w.lbl_unit, LV_OBJ_FLAG_HIDDEN);
 
@@ -1806,11 +2417,15 @@ static void refreshPots() {
                 lv_label_set_text(w.lbl_badge, buf);
                 lv_obj_set_style_text_color(w.lbl_badge, (delta <= SALT_DELTA_IDEAL + 0.005f) ? cLime() : cDim(), 0);
             }
+            lv_obj_set_width(w.lbl_id, 78);
         } else {
             lv_label_set_text(w.lbl_ec, "--");
             lv_obj_set_style_text_color(w.lbl_ec, cDim(), 0);
-            lv_obj_add_flag(w.lbl_unit, LV_OBJ_FLAG_HIDDEN);
+            lv_label_set_text(w.lbl_unit, "EC");
+            lv_obj_set_style_text_color(w.lbl_unit, cDim(), 0);
+            lv_obj_clear_flag(w.lbl_unit, LV_OBJ_FLAG_HIDDEN);
             lv_label_set_text(w.lbl_badge, "");
+            lv_obj_set_width(w.lbl_id, 124);
         }
 
         if (p.water_date[0]) {
@@ -2031,6 +2646,7 @@ void buildDashboard() {
     buildPotModal(s_dash_scr);
     buildCalModal(s_dash_scr);
     buildInfoModal(s_dash_scr);
+    buildClimateModal(s_dash_scr);
 
     selectTab(0);
     refreshClimate();

@@ -4,7 +4,7 @@
 // =============================================================================
 // Firmware Metadata
 // =============================================================================
-#define FW_VERSION        "1.0.5"
+#define FW_VERSION        "1.2.0"
 #define FW_NAME           "grow-panel-gemini"
 #define AP_SSID           "grow-panel-gemini"
 #define MDNS_HOSTNAME     "grow-panel-gemini"
@@ -96,13 +96,39 @@
 #define BW_HEX_BAD_NIGHT  0x351C42  // Chart-Schlechtbereich Lila (Dunkelphase)
 
 // =============================================================================
+// Pflanzen & Sorten-Katalog (bis zu 8 Sorten, frei pro Topf wählbar)
+// =============================================================================
+#define MAX_STRAINS       8
+#define STRAIN_NAME_LEN   32
+#define PLANT_NAME_LEN    24
+
+static constexpr uint32_t STRAIN_HEX_COLORS[MAX_STRAINS] = {
+    0xBBFF00, // 0: Blütenwerk Lime
+    0xAF81C2, // 1: Blütenwerk Violett
+    0x5EEAD4, // 2: Mint Cyan
+    0xFDE047, // 3: Sonnengelb
+    0x60A5FA, // 4: Himmelblau
+    0xF472B6, // 5: Beere
+    0x4ADE80, // 6: Smaragd
+    0xE2E8F0, // 7: Perlweiß
+};
+
+// =============================================================================
 // Klima-Sollbereiche (Vegetation · 18h Licht / 6h Dunkel · LED · Kokos)
 // Skalen im KLIMA-Diagramm orientieren sich symmetrisch an diesen Zielkorridoren
 // =============================================================================
 #define CLIMATE_TEMP_GOOD_MIN  20.0f  // °C (< 20° = zu kalt)
 #define CLIMATE_TEMP_GOOD_MAX  28.0f  // °C (> 28° = zu warm)
+#define CLIMATE_TEMP_TGT_DAY   26     // MarsPro Default Ziel Tag (°C)
+#define CLIMATE_TEMP_TGT_NIGHT 22     // MarsPro Default Ziel Nacht (°C)
+#define CLIMATE_TEMP_DEADBAND  2      // MarsPro Default Hysterese (°C)
+
 #define CLIMATE_RH_GOOD_MIN    50.0f  // %  (< 50% = zu trocken)
 #define CLIMATE_RH_GOOD_MAX    70.0f  // %  (> 70% = zu feucht)
+#define CLIMATE_RH_TGT_DAY     65     // MarsPro Default Ziel Tag (%)
+#define CLIMATE_RH_TGT_NIGHT   60     // MarsPro Default Ziel Nacht (%)
+#define CLIMATE_RH_DEADBAND    5      // MarsPro Default Hysterese (%)
+
 #define CLIMATE_VPD_GOOD_MIN   0.80f  // kPa (< 0.8 = zu tief)
 #define CLIMATE_VPD_GOOD_MAX   1.40f  // kPa (> 1.4 = zu hoch)
 

@@ -5,6 +5,8 @@
 namespace NetManager {
     void loadConfig();
     void saveConfig();
+    void loadPlantsConfig();
+    void savePlantsConfig();
     void begin();
     void loop();
     void startSetupAP();

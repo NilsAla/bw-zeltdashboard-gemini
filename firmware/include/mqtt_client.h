@@ -16,5 +16,8 @@ namespace MqttBridge {
     void sendSaucerAck();
     void sendCalibrate(const char *pen); // "ph" or "ec"
     void sendMixSelect(char mixCode);    // 'A', 'B', or 'C'
+    void sendPlantsConfig();
+    void sendPotStrain(uint8_t pot, uint8_t strainIdx, const char *strainName, const char *potName);
+    void sendClimateLimits();
     void sendSyncRequest();
 }

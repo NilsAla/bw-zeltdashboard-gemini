@@ -16,6 +16,7 @@
 #     growzelt/state/history
 #     growzelt/state/pots
 #     growzelt/state/timers
+#     growzelt/state/limits
 #   Panel -> HA (commands):
 #     growzelt/cmd/water      {"pot":1..6,"ml":500}
 #     growzelt/cmd/drain      {"pot":1..6,"ec":1.9,"ph":5.8}
@@ -24,6 +25,9 @@
 #     growzelt/cmd/saucer     {"action":"ack"}
 #     growzelt/cmd/calibrate  {"pen":"ph"|"ec"}
 #     growzelt/cmd/mix        {"mix":"A"|"B"|"C"}
+#     growzelt/cmd/plants     {"strains":[...],"pots":[{"id":1,"name":"...","strain_idx":0,"strain":"..."},...]}
+#     growzelt/cmd/pot_strain {"pot":1..6,"strain_idx":0..7,"strain":"...","name":"..."}
+#     growzelt/cmd/limits     {"t_day":26,"t_night":22,"t_band":2,"h_day":60,"h_night":55,"h_band":5,"t_min":20,"t_max":28,"h_min":45,"h_max":65,"v_min":0.8,"v_max":1.4}
 #     growzelt/cmd/sync       {}
 # ==============================================================================
 
@@ -50,6 +54,46 @@ input_text:
     name: "Growzelt Sorte B (P4-P6)"
     max: 32
     icon: mdi:sprout-outline
+
+  # Eigene Pflanzennamen (optional, leer = P1-P6)
+  growzelt_p1_name:
+    name: "P1 Pflanzenname"
+    max: 24
+  growzelt_p2_name:
+    name: "P2 Pflanzenname"
+    max: 24
+  growzelt_p3_name:
+    name: "P3 Pflanzenname"
+    max: 24
+  growzelt_p4_name:
+    name: "P4 Pflanzenname"
+    max: 24
+  growzelt_p5_name:
+    name: "P5 Pflanzenname"
+    max: 24
+  growzelt_p6_name:
+    name: "P6 Pflanzenname"
+    max: 24
+
+  # Zugeordnete Sorte pro Topf (vom Panel / Webinterface synchronisiert)
+  growzelt_p1_sorte:
+    name: "P1 Sorte"
+    max: 32
+  growzelt_p2_sorte:
+    name: "P2 Sorte"
+    max: 32
+  growzelt_p3_sorte:
+    name: "P3 Sorte"
+    max: 32
+  growzelt_p4_sorte:
+    name: "P4 Sorte"
+    max: 32
+  growzelt_p5_sorte:
+    name: "P5 Sorte"
+    max: 32
+  growzelt_p6_sorte:
+    name: "P6 Sorte"
+    max: 32
 
   # Letztes Gießdatum (Format TT.MM.)
   growzelt_p1_wasser_datum:
@@ -529,6 +573,39 @@ script:
               "ec_cal_days": states('sensor.growzelt_ec_stift_resttage') | int(30)
             } | to_json }}
 
+  growzelt_publish_limits:
+    alias: "Growzelt MQTT: MarsPro Ziel- & Alarmwerte veröffentlichen"
+    mode: restart
+    sequence:
+      - action: mqtt.publish
+        data:
+          topic: "growzelt/state/limits"
+          retain: true
+          qos: 0
+          payload: >
+            {% set td_raw = states('number.mh_cb43_9c139e196a54_target_temperature_day') %}
+            {% set is_valid = td_raw not in ['unknown', 'unavailable', ''] %}
+            {% set phase = state_attr('sensor.mh_cb43_9c139e196a54_target_temperature', 'phase') %}
+            {% set is_day_tgt = (phase == 'day') if phase in ['day', 'night'] else is_state('binary_sensor.mh_cb43_9c139e196a54_day_sensor', 'on') %}
+            {{ {
+              "valid": 1 if is_valid else 0,
+              "day_target": 1 if is_day_tgt else 0,
+              "t_day": states('number.mh_cb43_9c139e196a54_target_temperature_day') | float(26) | round(0) | int,
+              "t_night": states('number.mh_cb43_9c139e196a54_target_temperature_night') | float(22) | round(0) | int,
+              "t_band": states('number.mh_cb43_9c139e196a54_target_temperature_deadband') | float(2) | round(0) | int,
+              "h_day": states('number.mh_cb43_9c139e196a54_target_humidity_day') | float(60) | round(0) | int,
+              "h_night": states('number.mh_cb43_9c139e196a54_target_humidity_night') | float(55) | round(0) | int,
+              "h_band": states('number.mh_cb43_9c139e196a54_target_humidity_deadband') | float(5) | round(0) | int,
+              "t_min": states('number.mh_cb43_9c139e196a54_alarm_temperature_min') | float(20) | round(0) | int,
+              "t_max": states('number.mh_cb43_9c139e196a54_alarm_temperature_max') | float(28) | round(0) | int,
+              "h_min": states('number.mh_cb43_9c139e196a54_alarm_humidity_min') | float(45) | round(0) | int,
+              "h_max": states('number.mh_cb43_9c139e196a54_alarm_humidity_max') | float(65) | round(0) | int,
+              "v_min": (states('number.mh_cb43_9c139e196a54_alarm_vpd_min') | float(0.8)) | round(1),
+              "v_max": (states('number.mh_cb43_9c139e196a54_alarm_vpd_max') | float(1.4)) | round(1),
+              "day_start": state_attr('sensor.mh_cb43_9c139e196a54_target_temperature', 'day_start') | default('', true),
+              "day_end": state_attr('sensor.mh_cb43_9c139e196a54_target_temperature', 'day_end') | default('', true)
+            } | to_json }}
+
   growzelt_publish_all:
     alias: "Growzelt MQTT: Vollständiger State-Sync"
     mode: restart
@@ -537,6 +614,7 @@ script:
       - action: script.growzelt_publish_history
       - action: script.growzelt_publish_pots
       - action: script.growzelt_publish_timers
+      - action: script.growzelt_publish_limits
 
 # ------------------------------------------------------------------------------
 # 5. Automationen: Erststart Woche 4, Live-Bridge, Timer-Alarme, MQTT Commands
@@ -606,6 +684,30 @@ automation:
     actions:
       - action: script.growzelt_publish_climate
 
+  # 5.2b MarsPro Ziel- & Alarmwerte -> MQTT Bridge
+  - id: growzelt_bridge_limits
+    alias: "Growzelt Bridge: MarsPro Ziel- & Alarmwerte -> MQTT"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id:
+          - sensor.mh_cb43_9c139e196a54_target_temperature
+          - sensor.mh_cb43_9c139e196a54_target_humidity
+          - number.mh_cb43_9c139e196a54_target_temperature_day
+          - number.mh_cb43_9c139e196a54_target_temperature_night
+          - number.mh_cb43_9c139e196a54_target_temperature_deadband
+          - number.mh_cb43_9c139e196a54_target_humidity_day
+          - number.mh_cb43_9c139e196a54_target_humidity_night
+          - number.mh_cb43_9c139e196a54_target_humidity_deadband
+          - number.mh_cb43_9c139e196a54_alarm_temperature_min
+          - number.mh_cb43_9c139e196a54_alarm_temperature_max
+          - number.mh_cb43_9c139e196a54_alarm_humidity_min
+          - number.mh_cb43_9c139e196a54_alarm_humidity_max
+          - number.mh_cb43_9c139e196a54_alarm_vpd_min
+          - number.mh_cb43_9c139e196a54_alarm_vpd_max
+    actions:
+      - action: script.growzelt_publish_limits
+
   # 5.3 Stündlicher 24h-Verlauf -> MQTT Bridge
   - id: growzelt_bridge_history
     alias: "Growzelt Bridge: 24h Klima-Ringpuffer -> MQTT"
@@ -668,7 +770,12 @@ automation:
       pot: "{{ data.pot | int(0) }}"
       ml: "{{ data.ml | int(0) }}"
       strain: >
-        {{ states('input_text.growzelt_sorte_a') if pot <= 3 else states('input_text.growzelt_sorte_b') }}
+        {% set ps = states('input_text.growzelt_p' ~ pot ~ '_sorte') %}
+        {% if ps not in ['', 'unknown', 'unavailable'] %}{{ ps }}
+        {% else %}{{ states('input_text.growzelt_sorte_a') if pot <= 3 else states('input_text.growzelt_sorte_b') }}{% endif %}
+      pot_label: >
+        {% set pn = states('input_text.growzelt_p' ~ pot ~ '_name') %}
+        {{ pn if pn not in ['', 'unknown', 'unavailable'] else 'P' ~ pot }}
     conditions:
       - condition: template
         value_template: "{{ pot >= 1 and pot <= 6 and ml > 0 }}"
@@ -701,7 +808,7 @@ automation:
         target:
           entity_id: calendar.grow_tagebuch
         data:
-          summary: "Gießen P{{ pot }} ({{ strain }}): {{ ml }} ml"
+          summary: "Gießen {{ pot_label }} ({{ strain }}): {{ ml }} ml"
           description: "Woche {{ states('input_number.growzelt_woche') | int(4) }} · Mix {{ states('input_select.growzelt_duenger_mix') }} · Ziel-EC {{ states('sensor.growzelt_ziel_feed_ec') }} · Ziel-pH 5.8"
           start_date_time: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
           end_date_time: "{{ (now() + timedelta(minutes=15)).strftime('%Y-%m-%d %H:%M:%S') }}"
@@ -725,7 +832,12 @@ automation:
       salzstau: "{{ ec > 0 and delta_ec >= 1.0 }}"
       ph_alarm: "{{ ph > 0 and (ph < 5.5 or ph > 6.5) }}"
       strain: >
-        {{ states('input_text.growzelt_sorte_a') if pot <= 3 else states('input_text.growzelt_sorte_b') }}
+        {% set ps = states('input_text.growzelt_p' ~ pot ~ '_sorte') %}
+        {% if ps not in ['', 'unknown', 'unavailable'] %}{{ ps }}
+        {% else %}{{ states('input_text.growzelt_sorte_a') if pot <= 3 else states('input_text.growzelt_sorte_b') }}{% endif %}
+      pot_label: >
+        {% set pn = states('input_text.growzelt_p' ~ pot ~ '_name') %}
+        {{ pn if pn not in ['', 'unknown', 'unavailable'] else 'P' ~ pot }}
     conditions:
       - condition: template
         value_template: "{{ pot >= 1 and pot <= 6 }}"
@@ -746,7 +858,7 @@ automation:
           entity_id: calendar.grow_tagebuch
         data:
           summary: >-
-            Drain P{{ pot }} ({{ strain }}): EC {{ '%.1f' | format(ec) }} · pH {{ '%.1f' | format(ph) }}
+            Drain {{ pot_label }} ({{ strain }}): EC {{ '%.1f' | format(ec) }} · pH {{ '%.1f' | format(ph) }}
             {%- if salzstau %} [SALZSTAU!]{% endif %}
             {%- if ph_alarm %} [pH-ALARM!]{% endif %}
           description: "Input-EC {{ feed_ec }} · Δ EC {{ '%+.2f' | format(delta_ec) }} · Soll-Delta ≤ +0.3 · Soll-pH 5.5–6.5"
@@ -759,7 +871,7 @@ automation:
           - action: persistent_notification.create
             data:
               notification_id: "growzelt_drain_alarm_p{{ pot }}"
-              title: "Growzelt Alarm – Topf P{{ pot }} ({{ strain }})"
+              title: "Growzelt Alarm – {{ pot_label }} ({{ strain }})"
               message: >-
                 {% if salzstau %}Salzstau erkannt! Drain-EC {{ '%.1f' | format(ec) }} (Δ {{ '%+.2f' | format(delta_ec) }} ≥ +1.0). Mit Mix A (W1/Spülen) durchspülen! {% endif %}
                 {% if ph_alarm %}Drain-pH außerhalb Zielbereich (5.5–6.5): {{ '%.1f' | format(ph) }}.{% endif %}
@@ -776,7 +888,12 @@ automation:
       data: "{{ trigger.payload_json }}"
       pot: "{{ data.pot | int(0) }}"
       strain: >
-        {{ states('input_text.growzelt_sorte_a') if pot <= 3 else states('input_text.growzelt_sorte_b') }}
+        {% set ps = states('input_text.growzelt_p' ~ pot ~ '_sorte') %}
+        {% if ps not in ['', 'unknown', 'unavailable'] %}{{ ps }}
+        {% else %}{{ states('input_text.growzelt_sorte_a') if pot <= 3 else states('input_text.growzelt_sorte_b') }}{% endif %}
+      pot_label: >
+        {% set pn = states('input_text.growzelt_p' ~ pot ~ '_name') %}
+        {{ pn if pn not in ['', 'unknown', 'unavailable'] else 'P' ~ pot }}
     conditions:
       - condition: template
         value_template: "{{ pot >= 1 and pot <= 6 }}"
@@ -791,8 +908,8 @@ automation:
         target:
           entity_id: calendar.grow_tagebuch
         data:
-          summary: "Getoppt: P{{ pot }} ({{ strain }})"
-          description: "Woche {{ states('input_number.growzelt_woche') | int(4) }} · Topf P{{ pot }} getoppt"
+          summary: "Getoppt: {{ pot_label }} ({{ strain }})"
+          description: "Woche {{ states('input_number.growzelt_woche') | int(4) }} · Topf {{ pot_label }} getoppt"
           start_date_time: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
           end_date_time: "{{ (now() + timedelta(minutes=15)).strftime('%Y-%m-%d %H:%M:%S') }}"
       - action: script.growzelt_publish_pots
@@ -961,6 +1078,230 @@ automation:
         data:
           option: "{{ mix }}"
       - action: script.growzelt_publish_timers
+
+  # 5.12b Command: PFLANZEN & SORTEN vom Webinterface synchronisieren
+  - id: growzelt_cmd_plants
+    alias: "Growzelt CMD: Pflanzen & Sorten speichern"
+    mode: queued
+    triggers:
+      - trigger: mqtt
+        topic: "growzelt/cmd/plants"
+    variables:
+      data: "{{ trigger.payload_json }}"
+      pots: "{{ data.pots | default([]) }}"
+      strains: "{{ data.strains | default([]) }}"
+    actions:
+      - if:
+          - condition: template
+            value_template: "{{ strains | length >= 1 }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.growzelt_sorte_a
+            data:
+              value: "{{ strains[0][:32] }}"
+      - if:
+          - condition: template
+            value_template: "{{ strains | length >= 2 }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.growzelt_sorte_b
+            data:
+              value: "{{ strains[1][:32] }}"
+      - repeat:
+          for_each: "{{ pots }}"
+          sequence:
+            - if:
+                - condition: template
+                  value_template: "{{ (repeat.item.id | int(0)) >= 1 and (repeat.item.id | int(0)) <= 6 }}"
+              then:
+                - action: input_text.set_value
+                  target:
+                    entity_id: "input_text.growzelt_p{{ repeat.item.id | int }}_name"
+                  data:
+                    value: "{{ (repeat.item.name | default(''))[:24] }}"
+                - action: input_text.set_value
+                  target:
+                    entity_id: "input_text.growzelt_p{{ repeat.item.id | int }}_sorte"
+                  data:
+                    value: "{{ (repeat.item.strain | default(''))[:32] }}"
+
+  # 5.12c Command: Einzelne Topf-Sorte vom Panel geändert
+  - id: growzelt_cmd_pot_strain
+    alias: "Growzelt CMD: Topf-Sorte geändert"
+    mode: queued
+    triggers:
+      - trigger: mqtt
+        topic: "growzelt/cmd/pot_strain"
+    variables:
+      data: "{{ trigger.payload_json }}"
+      pot: "{{ data.pot | int(0) }}"
+      strain: "{{ (data.strain | default(''))[:32] }}"
+      pot_name: "{{ (data.name | default(''))[:24] }}"
+    conditions:
+      - condition: template
+        value_template: "{{ pot >= 1 and pot <= 6 and strain != '' }}"
+    actions:
+      - action: input_text.set_value
+        target:
+          entity_id: "input_text.growzelt_p{{ pot }}_sorte"
+        data:
+          value: "{{ strain }}"
+      - if:
+          - condition: template
+            value_template: "{{ pot_name != '' }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: "input_text.growzelt_p{{ pot }}_name"
+            data:
+              value: "{{ pot_name }}"
+
+  # 5.12d Command: MARSPRO LIMITS vom Panel -> nur geänderte Number-Entities schreiben
+  # (MarsPro wartet pro Schreibvorgang ~2s zur Verifizierung, daher Diff-Prüfung!)
+  - id: growzelt_cmd_limits
+    alias: "Growzelt CMD: MarsPro Ziel- & Alarmwerte setzen"
+    mode: queued
+    triggers:
+      - trigger: mqtt
+        topic: "growzelt/cmd/limits"
+    variables:
+      data: "{{ trigger.payload_json }}"
+    actions:
+      - if:
+          - condition: template
+            value_template: >
+              {{ data.t_day is defined and
+                 (states('number.mh_cb43_9c139e196a54_target_temperature_day') | float(-999) - (data.t_day | float)) | abs >= 0.05 }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.mh_cb43_9c139e196a54_target_temperature_day
+            data:
+              value: "{{ data.t_day | float | round(0) | int }}"
+      - if:
+          - condition: template
+            value_template: >
+              {{ data.t_night is defined and
+                 (states('number.mh_cb43_9c139e196a54_target_temperature_night') | float(-999) - (data.t_night | float)) | abs >= 0.05 }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.mh_cb43_9c139e196a54_target_temperature_night
+            data:
+              value: "{{ data.t_night | float | round(0) | int }}"
+      - if:
+          - condition: template
+            value_template: >
+              {{ data.t_band is defined and
+                 (states('number.mh_cb43_9c139e196a54_target_temperature_deadband') | float(-999) - (data.t_band | float)) | abs >= 0.05 }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.mh_cb43_9c139e196a54_target_temperature_deadband
+            data:
+              value: "{{ data.t_band | float | round(0) | int }}"
+      - if:
+          - condition: template
+            value_template: >
+              {{ data.h_day is defined and
+                 (states('number.mh_cb43_9c139e196a54_target_humidity_day') | float(-999) - (data.h_day | float)) | abs >= 0.05 }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.mh_cb43_9c139e196a54_target_humidity_day
+            data:
+              value: "{{ data.h_day | float | round(0) | int }}"
+      - if:
+          - condition: template
+            value_template: >
+              {{ data.h_night is defined and
+                 (states('number.mh_cb43_9c139e196a54_target_humidity_night') | float(-999) - (data.h_night | float)) | abs >= 0.05 }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.mh_cb43_9c139e196a54_target_humidity_night
+            data:
+              value: "{{ data.h_night | float | round(0) | int }}"
+      - if:
+          - condition: template
+            value_template: >
+              {{ data.h_band is defined and
+                 (states('number.mh_cb43_9c139e196a54_target_humidity_deadband') | float(-999) - (data.h_band | float)) | abs >= 0.05 }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.mh_cb43_9c139e196a54_target_humidity_deadband
+            data:
+              value: "{{ data.h_band | float | round(0) | int }}"
+      - if:
+          - condition: template
+            value_template: >
+              {{ data.t_min is defined and
+                 (states('number.mh_cb43_9c139e196a54_alarm_temperature_min') | float(-999) - (data.t_min | float)) | abs >= 0.05 }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.mh_cb43_9c139e196a54_alarm_temperature_min
+            data:
+              value: "{{ data.t_min | float | round(0) | int }}"
+      - if:
+          - condition: template
+            value_template: >
+              {{ data.t_max is defined and
+                 (states('number.mh_cb43_9c139e196a54_alarm_temperature_max') | float(-999) - (data.t_max | float)) | abs >= 0.05 }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.mh_cb43_9c139e196a54_alarm_temperature_max
+            data:
+              value: "{{ data.t_max | float | round(0) | int }}"
+      - if:
+          - condition: template
+            value_template: >
+              {{ data.h_min is defined and
+                 (states('number.mh_cb43_9c139e196a54_alarm_humidity_min') | float(-999) - (data.h_min | float)) | abs >= 0.05 }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.mh_cb43_9c139e196a54_alarm_humidity_min
+            data:
+              value: "{{ data.h_min | float | round(0) | int }}"
+      - if:
+          - condition: template
+            value_template: >
+              {{ data.h_max is defined and
+                 (states('number.mh_cb43_9c139e196a54_alarm_humidity_max') | float(-999) - (data.h_max | float)) | abs >= 0.05 }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.mh_cb43_9c139e196a54_alarm_humidity_max
+            data:
+              value: "{{ data.h_max | float | round(0) | int }}"
+      - if:
+          - condition: template
+            value_template: >
+              {{ data.v_min is defined and
+                 (states('number.mh_cb43_9c139e196a54_alarm_vpd_min') | float(-999) - (data.v_min | float)) | abs >= 0.05 }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.mh_cb43_9c139e196a54_alarm_vpd_min
+            data:
+              value: "{{ (data.v_min | float) | round(1) }}"
+      - if:
+          - condition: template
+            value_template: >
+              {{ data.v_max is defined and
+                 (states('number.mh_cb43_9c139e196a54_alarm_vpd_max') | float(-999) - (data.v_max | float)) | abs >= 0.05 }}
+        then:
+          - action: number.set_value
+            target:
+              entity_id: number.mh_cb43_9c139e196a54_alarm_vpd_max
+            data:
+              value: "{{ (data.v_max | float) | round(1) }}"
+      - action: script.growzelt_publish_limits
 
   # ----------------------------------------------------------------------------
   # Timer-Ablauf Warnungen (30-Min-Untersetzer & 72h-Kanister)

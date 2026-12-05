@@ -3,6 +3,7 @@
 #include "app_state.h"
 
 #include <Arduino.h>
+#include <math.h>
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
@@ -71,13 +72,23 @@ static void parseHistory(JsonDocument &doc) {
 }
 
 static void parsePots(JsonDocument &doc) {
-    if (doc["strain_a"].is<const char *>()) {
-        strncpy(g_state.strain_a, doc["strain_a"].as<const char *>(), sizeof(g_state.strain_a) - 1);
-        g_state.strain_a[sizeof(g_state.strain_a) - 1] = '\0';
-    }
-    if (doc["strain_b"].is<const char *>()) {
-        strncpy(g_state.strain_b, doc["strain_b"].as<const char *>(), sizeof(g_state.strain_b) - 1);
-        g_state.strain_b[sizeof(g_state.strain_b) - 1] = '\0';
+    // Only apply legacy strain_a / strain_b from HA if the user has not saved custom strains locally on the panel
+    if (!g_state.plants_local_saved) {
+        if (doc["strain_a"].is<const char *>()) {
+            const char *sa = doc["strain_a"].as<const char *>();
+            if (sa && sa[0]) {
+                strncpy(g_state.strains[0], sa, STRAIN_NAME_LEN - 1);
+                g_state.strains[0][STRAIN_NAME_LEN - 1] = '\0';
+            }
+        }
+        if (doc["strain_b"].is<const char *>()) {
+            const char *sb = doc["strain_b"].as<const char *>();
+            if (sb && sb[0]) {
+                strncpy(g_state.strains[1], sb, STRAIN_NAME_LEN - 1);
+                g_state.strains[1][STRAIN_NAME_LEN - 1] = '\0';
+            }
+        }
+        g_state.syncLegacyStrains();
     }
 
     JsonArray pots = doc["pots"].as<JsonArray>();
@@ -99,6 +110,20 @@ static void parsePots(JsonDocument &doc) {
             const char *td = p["top"] | "";
             strncpy(ps.topped_date, td, sizeof(ps.topped_date) - 1);
             ps.topped_date[sizeof(ps.topped_date) - 1] = '\0';
+
+            if (!g_state.plants_local_saved) {
+                if (p["name"].is<const char *>()) {
+                    const char *nm = p["name"].as<const char *>();
+                    strncpy(ps.name, nm ? nm : "", PLANT_NAME_LEN - 1);
+                    ps.name[PLANT_NAME_LEN - 1] = '\0';
+                }
+                if (p["strain_idx"].is<int>()) {
+                    int si = p["strain_idx"].as<int>();
+                    if (si >= 0 && si < MAX_STRAINS) {
+                        ps.strain_idx = (uint8_t)si;
+                    }
+                }
+            }
         }
     }
     g_state.dirty_pots = true;
@@ -137,6 +162,68 @@ static void parseTimers(JsonDocument &doc) {
     g_state.dirty_climate = true; // week label in top bar
 }
 
+static void parseLimits(JsonDocument &doc) {
+    ClimateLimits &L = g_state.limits;
+    bool valid = ((doc["valid"] | 1) != 0);
+    if (!valid) return;
+
+    L.synced = true;
+    if (doc["day_target"].is<int>()) {
+        L.day_target = (doc["day_target"].as<int>() != 0);
+    } else if (doc["day_target"].is<bool>()) {
+        L.day_target = doc["day_target"].as<bool>();
+    }
+    if (doc["t_day"].is<int>() || doc["t_day"].is<float>()) {
+        L.temp_day = (int8_t)constrain((int)lroundf(doc["t_day"].as<float>()), 10, 40);
+    }
+    if (doc["t_night"].is<int>() || doc["t_night"].is<float>()) {
+        L.temp_night = (int8_t)constrain((int)lroundf(doc["t_night"].as<float>()), 10, 40);
+    }
+    if (doc["t_band"].is<int>() || doc["t_band"].is<float>()) {
+        L.temp_deadband = (int8_t)constrain((int)lroundf(doc["t_band"].as<float>()), 1, 10);
+    }
+    if (doc["h_day"].is<int>() || doc["h_day"].is<float>()) {
+        L.humi_day = (int8_t)constrain((int)lroundf(doc["h_day"].as<float>()), 20, 95);
+    }
+    if (doc["h_night"].is<int>() || doc["h_night"].is<float>()) {
+        L.humi_night = (int8_t)constrain((int)lroundf(doc["h_night"].as<float>()), 20, 95);
+    }
+    if (doc["h_band"].is<int>() || doc["h_band"].is<float>()) {
+        L.humi_deadband = (int8_t)constrain((int)lroundf(doc["h_band"].as<float>()), 1, 20);
+    }
+    if (doc["t_min"].is<int>() || doc["t_min"].is<float>()) {
+        L.alarm_temp_min = (int8_t)constrain((int)lroundf(doc["t_min"].as<float>()), 0, 50);
+    }
+    if (doc["t_max"].is<int>() || doc["t_max"].is<float>()) {
+        L.alarm_temp_max = (int8_t)constrain((int)lroundf(doc["t_max"].as<float>()), 0, 50);
+    }
+    if (doc["h_min"].is<int>() || doc["h_min"].is<float>()) {
+        L.alarm_humi_min = (int8_t)constrain((int)lroundf(doc["h_min"].as<float>()), 0, 100);
+    }
+    if (doc["h_max"].is<int>() || doc["h_max"].is<float>()) {
+        L.alarm_humi_max = (int8_t)constrain((int)lroundf(doc["h_max"].as<float>()), 0, 100);
+    }
+    if (doc["v_min"].is<float>() || doc["v_min"].is<double>() || doc["v_min"].is<int>()) {
+        float v = roundf(doc["v_min"].as<float>() * 10.0f) / 10.0f;
+        L.alarm_vpd_min = constrain(v, 0.0f, 3.0f);
+    }
+    if (doc["v_max"].is<float>() || doc["v_max"].is<double>() || doc["v_max"].is<int>()) {
+        float v = roundf(doc["v_max"].as<float>() * 10.0f) / 10.0f;
+        L.alarm_vpd_max = constrain(v, 0.0f, 3.0f);
+    }
+    if (doc["day_start"].is<const char *>()) {
+        strncpy(L.day_start, doc["day_start"].as<const char *>(), sizeof(L.day_start) - 1);
+        L.day_start[sizeof(L.day_start) - 1] = '\0';
+    }
+    if (doc["day_end"].is<const char *>()) {
+        strncpy(L.day_end, doc["day_end"].as<const char *>(), sizeof(L.day_end) - 1);
+        L.day_end[sizeof(L.day_end) - 1] = '\0';
+    }
+
+    g_state.dirty_climate = true;
+    g_state.dirty_history = true;
+}
+
 static void onMqttMessage(char *topic, byte *payload, unsigned int length) {
     JsonDocument doc;
     DeserializationError err = deserializeJson(doc, payload, length);
@@ -154,6 +241,8 @@ static void onMqttMessage(char *topic, byte *payload, unsigned int length) {
         parsePots(doc);
     } else if (t.endsWith("/state/timers")) {
         parseTimers(doc);
+    } else if (t.endsWith("/state/limits")) {
+        parseLimits(doc);
     }
 }
 
@@ -194,6 +283,9 @@ static void attemptConnect() {
         String subTopic = makeTopic("state/#");
         s_mqtt.subscribe(subTopic.c_str());
         MqttBridge::sendSyncRequest();
+        if (g_state.plants_local_saved) {
+            MqttBridge::sendPlantsConfig();
+        }
     } else {
         Serial.printf("[MQTT] Connect failed rc=%d\n", s_mqtt.state());
         if (g_state.mqtt_connected) {
@@ -284,6 +376,62 @@ void sendMixSelect(char mixCode) {
     char buf[32];
     snprintf(buf, sizeof(buf), "{\"mix\":\"%c\"}", mixCode);
     publishCmd("mix", buf);
+}
+
+void sendPlantsConfig() {
+    if (!s_mqtt.connected()) return;
+    JsonDocument doc;
+    JsonArray sArr = doc["strains"].to<JsonArray>();
+    for (uint8_t i = 0; i < MAX_STRAINS; ++i) {
+        if (g_state.strains[i][0] != '\0') {
+            sArr.add(g_state.strains[i]);
+        }
+    }
+    JsonArray pArr = doc["pots"].to<JsonArray>();
+    for (uint8_t i = 0; i < 6; ++i) {
+        JsonObject po = pArr.add<JsonObject>();
+        po["id"] = g_state.pots[i].id;
+        po["name"] = g_state.pots[i].name;
+        uint8_t si = g_state.getPotStrainIdx(i);
+        po["strain_idx"] = si;
+        po["strain"] = g_state.getStrainName(si);
+    }
+    String payload;
+    serializeJson(doc, payload);
+    publishCmd("plants", payload.c_str());
+}
+
+void sendPotStrain(uint8_t pot, uint8_t strainIdx, const char *strainName, const char *potName) {
+    if (!s_mqtt.connected()) return;
+    JsonDocument doc;
+    doc["pot"] = pot;
+    doc["strain_idx"] = strainIdx;
+    doc["strain"] = strainName ? strainName : "";
+    doc["name"] = potName ? potName : "";
+    String payload;
+    serializeJson(doc, payload);
+    publishCmd("pot_strain", payload.c_str());
+}
+
+void sendClimateLimits() {
+    if (!s_mqtt.connected()) return;
+    const ClimateLimits &L = g_state.limits;
+    JsonDocument doc;
+    doc["t_day"]   = (int)L.temp_day;
+    doc["t_night"] = (int)L.temp_night;
+    doc["t_band"]  = (int)L.temp_deadband;
+    doc["h_day"]   = (int)L.humi_day;
+    doc["h_night"] = (int)L.humi_night;
+    doc["h_band"]  = (int)L.humi_deadband;
+    doc["t_min"]   = (int)L.alarm_temp_min;
+    doc["t_max"]   = (int)L.alarm_temp_max;
+    doc["h_min"]   = (int)L.alarm_humi_min;
+    doc["h_max"]   = (int)L.alarm_humi_max;
+    doc["v_min"]   = roundf(L.alarm_vpd_min * 10.0f) / 10.0f;
+    doc["v_max"]   = roundf(L.alarm_vpd_max * 10.0f) / 10.0f;
+    String payload;
+    serializeJson(doc, payload);
+    publishCmd("limits", payload.c_str());
 }
 
 void sendSyncRequest() {

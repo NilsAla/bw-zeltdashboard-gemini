@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
+#include <stdio.h>
 #include "config.h"
 
 struct NetConfig {
@@ -16,12 +17,14 @@ struct NetConfig {
 };
 
 struct PotState {
-    uint8_t id;            // 1..6 (1..3 Sorte A, 4..6 Sorte B)
-    char water_date[16];   // "05.12." or ""
-    uint16_t water_ml;     // Last watered ml
-    float drain_ec;        // mS/cm (<= 0 means unmeasured)
-    float drain_ph;        // pH    (<= 0 means unmeasured)
-    char topped_date[16];  // "28.11." or ""
+    uint8_t id;                       // 1..6
+    char name[PLANT_NAME_LEN];        // Optional custom plant name ("" -> "P1".."P6")
+    uint8_t strain_idx;               // 0..MAX_STRAINS-1
+    char water_date[16];              // "05.12." or ""
+    uint16_t water_ml;                // Last watered ml
+    float drain_ec;                   // mS/cm (<= 0 means unmeasured)
+    float drain_ph;                   // pH    (<= 0 means unmeasured)
+    char topped_date[16];             // "28.11." or ""
 };
 
 struct ClimateHistory {
@@ -30,6 +33,26 @@ struct ClimateHistory {
     float rh[24];          // %
     float vpd[24];         // kPa
     uint8_t day[24];       // 1 = Lichtphase (18h), 0 = Dunkelphase (6h)
+};
+
+// MarsPro Controller Climate Targets & Alarm Bands (configFile.target & configFile.alarm)
+struct ClimateLimits {
+    bool synced;           // true once received from MarsPro via HA
+    bool day_target;       // MarsPro isDayEnvTarget (active regulation phase)
+    int8_t temp_day;       // 10..40 °C
+    int8_t temp_night;     // 10..40 °C
+    int8_t temp_deadband;  // 1..10 °C
+    int8_t humi_day;       // 20..95 %
+    int8_t humi_night;     // 20..95 %
+    int8_t humi_deadband;  // 1..20 %
+    int8_t alarm_temp_min; // 0..50 °C
+    int8_t alarm_temp_max; // 0..50 °C
+    int8_t alarm_humi_min; // 0..100 %
+    int8_t alarm_humi_max; // 0..100 %
+    float alarm_vpd_min;   // 0.0..3.0 kPa (step 0.1)
+    float alarm_vpd_max;   // 0.0..3.0 kPa (step 0.1)
+    char day_start[8];     // Optional "17:00"
+    char day_end[8];       // Optional "11:00"
 };
 
 struct AppState {
@@ -44,12 +67,17 @@ struct AppState {
     uint8_t circ_pct;      // Umluft %
     uint8_t grow_week;     // Default 4
 
+    // MarsPro targets & alarm bands
+    ClimateLimits limits;
+
     // 24h ring buffer
     ClimateHistory history;
 
-    // 6 Pots
-    char strain_a[32];
-    char strain_b[32];
+    // 6 Pots & Strain Catalog (up to MAX_STRAINS configurable strains)
+    bool plants_local_saved;
+    char strains[MAX_STRAINS][STRAIN_NAME_LEN];
+    char strain_a[STRAIN_NAME_LEN];
+    char strain_b[STRAIN_NAME_LEN];
     PotState pots[6];
 
     // Fertilizer calculator state (Athena Pro Powder)
@@ -88,6 +116,13 @@ struct AppState {
     bool dirty_timers;
     bool dirty_net;
 
+    void syncLegacyStrains() {
+        strncpy(strain_a, strains[0][0] ? strains[0] : "Sorte A", sizeof(strain_a) - 1);
+        strain_a[sizeof(strain_a) - 1] = '\0';
+        strncpy(strain_b, strains[1][0] ? strains[1] : "Sorte B", sizeof(strain_b) - 1);
+        strain_b[sizeof(strain_b) - 1] = '\0';
+    }
+
     void initDefaults() {
         memset(this, 0, sizeof(AppState));
         climate_valid = false;
@@ -100,10 +135,30 @@ struct AppState {
         circ_pct = 0;
         grow_week = 4;
 
-        strncpy(strain_a, "Sorte A", sizeof(strain_a) - 1);
-        strncpy(strain_b, "Sorte B", sizeof(strain_b) - 1);
+        limits.synced = false;
+        limits.day_target = true;
+        limits.temp_day = CLIMATE_TEMP_TGT_DAY;
+        limits.temp_night = CLIMATE_TEMP_TGT_NIGHT;
+        limits.temp_deadband = CLIMATE_TEMP_DEADBAND;
+        limits.humi_day = CLIMATE_RH_TGT_DAY;
+        limits.humi_night = CLIMATE_RH_TGT_NIGHT;
+        limits.humi_deadband = CLIMATE_RH_DEADBAND;
+        limits.alarm_temp_min = (int8_t)CLIMATE_TEMP_GOOD_MIN;
+        limits.alarm_temp_max = (int8_t)CLIMATE_TEMP_GOOD_MAX;
+        limits.alarm_humi_min = (int8_t)CLIMATE_RH_GOOD_MIN;
+        limits.alarm_humi_max = (int8_t)CLIMATE_RH_GOOD_MAX;
+        limits.alarm_vpd_min = CLIMATE_VPD_GOOD_MIN;
+        limits.alarm_vpd_max = CLIMATE_VPD_GOOD_MAX;
+
+        plants_local_saved = false;
+        strncpy(strains[0], "Sorte A", STRAIN_NAME_LEN - 1);
+        strncpy(strains[1], "Sorte B", STRAIN_NAME_LEN - 1);
+        syncLegacyStrains();
+
         for (uint8_t i = 0; i < 6; ++i) {
             pots[i].id = i + 1;
+            pots[i].name[0] = '\0';
+            pots[i].strain_idx = (i < 3) ? 0 : 1;
             pots[i].drain_ec = 0.0f;
             pots[i].drain_ph = 0.0f;
         }
@@ -117,6 +172,59 @@ struct AppState {
 
         strncpy(ip_str, "0.0.0.0", sizeof(ip_str) - 1);
         dirty_climate = dirty_history = dirty_pots = dirty_timers = dirty_net = true;
+    }
+
+    int8_t activeTargetTemp() const {
+        bool day = limits.synced ? limits.day_target : is_day;
+        return day ? limits.temp_day : limits.temp_night;
+    }
+
+    int8_t activeTargetHumi() const {
+        bool day = limits.synced ? limits.day_target : is_day;
+        return day ? limits.humi_day : limits.humi_night;
+    }
+
+    uint8_t getPotStrainIdx(uint8_t potIdx) const {
+        if (potIdx >= 6) return 0;
+        uint8_t si = pots[potIdx].strain_idx;
+        if (si < MAX_STRAINS && strains[si][0] != '\0') return si;
+        for (uint8_t i = 0; i < MAX_STRAINS; ++i) {
+            if (strains[i][0] != '\0') return i;
+        }
+        return 0;
+    }
+
+    const char *getStrainName(uint8_t strainIdx) const {
+        if (strainIdx < MAX_STRAINS && strains[strainIdx][0] != '\0') {
+            return strains[strainIdx];
+        }
+        return (strainIdx == 1) ? "Sorte B" : "Sorte A";
+    }
+
+    const char *getPotStrainName(uint8_t potIdx) const {
+        return getStrainName(getPotStrainIdx(potIdx));
+    }
+
+    void getPotDisplayName(uint8_t potIdx, char *out, size_t outSize) const {
+        if (!out || outSize == 0) return;
+        if (potIdx >= 6) {
+            out[0] = '\0';
+            return;
+        }
+        if (pots[potIdx].name[0] != '\0') {
+            strncpy(out, pots[potIdx].name, outSize - 1);
+            out[outSize - 1] = '\0';
+        } else {
+            snprintf(out, outSize, "P%u", (unsigned)(potIdx + 1));
+        }
+    }
+
+    uint8_t getStrainCount() const {
+        uint8_t n = 0;
+        for (uint8_t i = 0; i < MAX_STRAINS; ++i) {
+            if (strains[i][0] != '\0') n++;
+        }
+        return n;
     }
 
     uint32_t currentSaucerRemSec(uint32_t now_ms) const {
